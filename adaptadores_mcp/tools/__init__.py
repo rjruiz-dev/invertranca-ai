@@ -1,0 +1,1 @@
+"""MCP financial tools — quotes, indicators, portfolio, alerts, thesis. (Phase 3)"""

@@ -1,0 +1,1 @@
+"""FastAPI entrypoints — /health, /chat, /portfolio, /ticker, /alerts."""
