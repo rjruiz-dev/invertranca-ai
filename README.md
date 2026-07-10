@@ -14,21 +14,21 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ---
 
-## Estado actual: Phase 2 — RAG Pipeline
+## Estado actual: Phase 3a — MCP Core Tools
 
-El esqueleto de Phase 1 ya está firme. Ahora sumamos el motor de búsqueda sobre tus PDFs: el sistema ya puede leer, trocear, vectorizar y buscar en los materiales del curso. Es como tener un buscador interno que entiende las preguntas en español sobre inversiones.
+La base y el motor de búsqueda ya están firmes. Ahora el sistema empieza a hablar de finanzas: puede consultar precios de mercado y calcular indicadores técnicos. Todo validado con Pydantic y con control de acceso básico (RBAC demo).
 
 Lo que funciona hoy:
 
-- **FastAPI** con `/health` chequeando que todo levante bien.
-- **SQLite** con el esquema completo de carteras, alertas, hipótesis y auditoría.
-- **ChromaDB** como motor de búsqueda vectorial, listo para consultas semánticas.
-- **Pipeline de ingestión** (`scripts/ingest_pdfs.py`): cargá tus PDFs del curso y quedan indexados con metadatos de fuente y página.
-- **Embeddings** con Gemini como motor principal y HuggingFace como respaldo local por si no tenés conectividad.
-- **Re-rank** con cross-encoder (`ms-marco-MiniLM-L-6-v2`) para que las respuestas traigan los fragmentos más relevantes arriba de todo.
-- **Script verificador**: después de ingestar, podés tirar una consulta de prueba (`--verify`) y ver qué documentos recupera.
+- **Servidor MCP interno** (`adaptadores_mcp/mcp_server.py`): 2 herramientas financieras registradas con esquemas JSON para descubrimiento automático.
+- **Cotizaciones** (`get_quote`): precio actual de cualquier ticker de EE.UU., con caché en SQLite para no saturar yfinance.
+- **Indicadores técnicos** (`calculate_indicators`): EMA 20/50/200, RSI 14, MACD, ATR y volumen, con marcos temporales 1d/1wk/1mo.
+- **Validación Pydantic** en todas las herramientas: los inputs se validan antes de ejecutar. Errores estructurados.
+- **RBAC demo**: todas las herramientas requieren `user_id="demo"`; cualquier otro valor es rechazado.
+- **22 tests unitarios** que cubren registro de herramientas, RBAC, validación, lógica de caché e indicadores.
+- **FastAPI** con `/health`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
-Nada de esto necesita API key de Gemini para funcionar (el fallback de HuggingFace funciona offline).
+La caché de cotizaciones evita llamadas repetidas a yfinance, y todas las herramientas devuelven un contrato uniforme: `{ok, data, error, meta}`.
 
 ---
 
@@ -104,8 +104,10 @@ invertranca-ai/
 | PR | Phase | Estado |
 |----|-------|--------|
 | PR 1 | Foundation | ✅ Completado — scaffold, config, SQLite, `/health` |
-| PR 2 | RAG Pipeline | ✅ Completado — ingestión PDF, embeddings, búsqueda, re-rank |
-| PR 3 | MCP Tools | ⬜ Pendiente — precios, indicadores, cartera, alertas |
+| PR 2a | RAG Core | ✅ Completado — ingestión, embeddings, vector store, reranker |
+| PR 2b | RAG CLI + Tests | ✅ Completado — CLI de ingestión PDFs, fixtures |
+| PR 3a | MCP Core Tools | ✅ Completado — 2 herramientas (quotes, indicators), validación Pydantic, 22 tests |
+| PR 3b | MCP Portfolio Tools | ⬜ Pendiente — portfolio, alerts, thesis, comparison |
 | PR 4 | Portfolio Analysis | ⬜ Pendiente — subir Excel, concentración |
 | PR 5 | Cyclic Agent | ⬜ Pendiente — router de intenciones, agente |
 | PR 6 | Scenarios + UI | ⬜ Pendiente — escenarios técnicos, Chainlit |
