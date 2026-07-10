@@ -55,8 +55,8 @@ Chain strategy: stacked-to-main
 
 ## Phase 3b: MCP Portfolio Tools (Day 8)
 
-- [ ] 3b.1 Implement `tools/portfolio.py`, `tools/alerts.py`, `tools/thesis.py`, `tools/comparison.py`.
-- [ ] 3b.2 Add unit tests for portfolio, alerts, thesis, and comparison tools.
+- [x] 3b.1 Implement `tools/portfolio.py`, `tools/alerts.py`, `tools/thesis.py`, `tools/comparison.py`.
+- [x] 3b.2 Add unit tests for portfolio, alerts, thesis, and comparison tools.
 
 ## Phase 4: Portfolio Analysis (Days 9–11)
 
