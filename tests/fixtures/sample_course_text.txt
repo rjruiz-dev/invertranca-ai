@@ -1,0 +1,39 @@
+La caución bursátil (también llamada "caución colateral") es un préstamo garantizado
+que se realiza entre inversores dentro del mercado de capitales. Una de las partes
+entrega dinero en efectivo, mientras que la otra entrega títulos valores como garantía
+de devolución.
+
+En Argentina, las cauciones se operan a través del sistema de clearing y liquidación.
+El plazo más común es a 7 días, aunque existen cauciones a plazos más cortos (1-3 días)
+y más largos (hasta 120 días).
+
+La tasa de caución depende de la oferta y la demanda del mercado, y suele estar
+relacionada con la tasa de política monetaria del BCRA. Los inversores utilizan
+las cauciones como una herramienta de financiamiento de corto plazo o como una
+alternativa de inversión conservadora.
+
+Existen dos tipos principales de cauciones:
+
+1. **Caución tomadora**: cuando un inversor toma fondos prestados dejando títulos
+   en garantía. El costo es la tasa de caución que debe pagar al prestamista.
+
+2. **Caución colocadora**: cuando un inversor presta sus fondos a cambio de recibir
+   títulos en garantía y obtiene un rendimiento (la tasa de caución).
+
+Las cauciones son consideradas operaciones de bajo riesgo porque están garantizadas
+por los títulos entregados. Si el tomador no devuelve el dinero, el colocador puede
+ejecutar la garantía.
+
+Los fondos comunes de inversión (FCI) son vehículos de inversión colectiva que reúnen
+el capital de múltiples inversores para invertir en una cartera diversificada de activos.
+En Argentina existen FCI de renta fija, renta variable, mixtos y de mercado de dinero.
+
+Un CEDEAR (Certificado de Depósito Argentino) es un instrumento que representa una
+fracción de una acción extranjera que cotiza en el mercado argentino. Los CEDEARs
+permiten a los inversores argentinos acceder a empresas como Apple, Google, Tesla
+o Microsoft sin necesidad de abrir una cuenta en el exterior.
+
+El análisis técnico estudia el comportamiento del mercado a través de gráficos
+e indicadores. Los indicadores más utilizados incluyen medias móviles (EMA),
+el Índice de Fuerza Relativa (RSI), el MACD, el ATR (Average True Range) y
+el análisis de volumen.

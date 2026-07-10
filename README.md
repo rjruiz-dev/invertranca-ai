@@ -1,89 +1,119 @@
 # InverTranca AI
 
-AI-powered financial analysis and education assistant for Argentine retail investors.
+Un asistente de IA para inversores argentinos que no ejecuta órdenes ni promete rendimientos, pero sí ayuda a entender, analizar y pensar mejor las decisiones de inversión.
 
-## Quick Start (Phase 1 — Foundation)
+InverTranca AI combina el material de los cursos de inversiones (tus PDFs) con datos de mercado, análisis de cartera y un agente conversacional. La idea es que puedas preguntarle cosas como:
 
-### Prerequisites
+- "¿Qué es una caución y para qué sirve?"
+- "¿Cómo está conformada mi cartera y qué riesgos tiene?"
+- "¿Qué escenarios podrían darse con este CEDEAR?"
 
-- Docker and Docker Compose
+Y que siempre sepas de dónde sacó la respuesta.
 
-### Setup
+> **Nota importante:** esto es una herramienta educativa y de análisis. No es asesoramiento financiero. No compra, no vende y no predice el futuro.
 
-1. **Clone the repo**
+---
 
-   ```bash
-   git clone <repo-url> && cd invertranca-ai
-   ```
+## Estado actual: Phase 2 — RAG Pipeline
 
-2. **Create your `.env` file**
+El esqueleto de Phase 1 ya está firme. Ahora sumamos el motor de búsqueda sobre tus PDFs: el sistema ya puede leer, trocear, vectorizar y buscar en los materiales del curso. Es como tener un buscador interno que entiende las preguntas en español sobre inversiones.
 
-   ```bash
-   cp .env.example .env
-   # Edit .env with your Gemini API key if you have one.
-   # Phase 1 works without any API key — only /health requires no LLM.
-   ```
+Lo que funciona hoy:
 
-3. **Start the services**
+- **FastAPI** con `/health` chequeando que todo levante bien.
+- **SQLite** con el esquema completo de carteras, alertas, hipótesis y auditoría.
+- **ChromaDB** como motor de búsqueda vectorial, listo para consultas semánticas.
+- **Pipeline de ingestión** (`scripts/ingest_pdfs.py`): cargá tus PDFs del curso y quedan indexados con metadatos de fuente y página.
+- **Embeddings** con Gemini como motor principal y HuggingFace como respaldo local por si no tenés conectividad.
+- **Re-rank** con cross-encoder (`ms-marco-MiniLM-L-6-v2`) para que las respuestas traigan los fragmentos más relevantes arriba de todo.
+- **Script verificador**: después de ingestar, podés tirar una consulta de prueba (`--verify`) y ver qué documentos recupera.
 
-   ```bash
-   docker compose up -d
-   ```
+Nada de esto necesita API key de Gemini para funcionar (el fallback de HuggingFace funciona offline).
 
-4. **Verify**
+---
 
-   ```bash
-   curl http://localhost:8000/health
-   # → {"status":"ok"}
-   ```
+## Cómo levantar el proyecto
 
-### What Phase 1 Delivers
+Solo necesitás tener Docker Desktop corriendo con soporte para WSL2.
 
-| Component | Status |
-|-----------|--------|
-| FastAPI app with `/health` | ✅ |
-| SQLite schema (7 tables) — auto-created on startup | ✅ |
-| ChromaDB service (ready for Phase 2) | ✅ |
-| Centralised settings with token caps | ✅ |
-| Folder structure for all 8 phases | ✅ |
+Desde una terminal de Ubuntu (WSL):
 
-### Architecture
-
-```
-User (Chainlit) → FastAPI → LangGraph Agent → RAG (ChromaDB)
-                            ↓
-                      MCP Tools → yfinance / SQLite
-                            ↓
-                      LangSmith traces + local audit log
+```bash
+cd /home/rjr/laboratorio/proyectos/invertranca-ai
+cp .env.example .env
+docker compose up -d
 ```
 
-### Project Structure
+Esperá unos segundos y probá:
+
+```bash
+curl http://localhost:8000/health
+```
+
+Si ves `{"status":"ok"}`, todo está andando.
+
+Para bajar los servicios:
+
+```bash
+docker compose down
+```
+
+---
+
+## Arquitectura, en criollo
+
+```
+Vos escribís en el chat (Chainlit)
+           ↓
+    FastAPI recibe el mensaje
+           ↓
+    LangGraph decide qué necesita:
+           ├─ buscar en los PDFs (ChromaDB)
+           ├─ consultar precios o indicadores (MCP + yfinance)
+           ├─ analizar tu cartera (SQLite)
+           └─ guardar una hipótesis o alerta (SQLite)
+           ↓
+    LangSmith y el audit log registran todo para que podamos confiar en la respuesta
+```
+
+---
+
+## Estructura del proyecto
 
 ```
 invertranca-ai/
-├── api/                # FastAPI entrypoints
-├── config/             # Centralised settings and logging
-├── retrieval/          # PDF ingestion and embedding (Phase 2)
-├── ranking/            # Cross-encoder reranker (Phase 2)
-├── orquestacion/       # LangChain chains and prompts
-├── agente/             # LangGraph agent (Phase 5)
-├── adaptadores_mcp/    # MCP financial tools (Phase 3)
-├── observabilidad/     # LangSmith, metrics, audit (Phase 7)
-├── despliegue/         # Dockerfiles and K8s manifests (Phase 8)
-├── ui/                 # Chainlit frontend (Phase 6)
-├── data/               # SQLite DB and Chroma vector store
-├── tests/              # Test suite
-└── scripts/            # CLI utilities (PDF ingest, etc.)
+├── api/                # Endpoints de FastAPI
+├── config/             # Configuración centralizada y logging
+├── retrieval/          # Carga de PDFs y búsqueda vectorial (Phase 2)
+├── ranking/            # Re-ranker para priorizar mejores respuestas (Phase 2)
+├── orquestacion/       # Cadenas de LangChain
+├── agente/             # Agente cíclico con LangGraph (Phase 5)
+├── adaptadores_mcp/    # Herramientas financieras propias (Phase 3)
+├── observabilidad/     # Trazas, métricas y audit log (Phase 7)
+├── despliegue/         # Docker y manifiestos de Kubernetes (Phase 8)
+├── ui/                 # Interfaz con Chainlit (Phase 6)
+├── data/               # SQLite y ChromaDB
+├── tests/              # Tests
+└── scripts/            # Scripts de utilidad, como ingestión de PDFs
 ```
 
-### Next Phases
+---
 
-| PR | Phase | What |
-|----|-------|------|
-| PR 2 | RAG Pipeline | PDF ingest, embedding, retrieval, reranking |
-| PR 3 | MCP Tools | Quotes, indicators, portfolio, alerts, thesis |
-| PR 4 | Portfolio Analysis | Upload, allocation, concentration |
-| PR 5 | Cyclic Agent | LangGraph router, follow-ups, evidence gate |
-| PR 6 | Scenarios + UI | Technical scenarios, Chainlit frontend |
-| PR 7 | Observability | LangSmith traces, audit log, metrics |
-| PR 8 | Deployment | Docker hardening, K8s manifests, docs |
+## Qué viene después
+
+| PR | Phase | Estado |
+|----|-------|--------|
+| PR 1 | Foundation | ✅ Completado — scaffold, config, SQLite, `/health` |
+| PR 2 | RAG Pipeline | ✅ Completado — ingestión PDF, embeddings, búsqueda, re-rank |
+| PR 3 | MCP Tools | ⬜ Pendiente — precios, indicadores, cartera, alertas |
+| PR 4 | Portfolio Analysis | ⬜ Pendiente — subir Excel, concentración |
+| PR 5 | Cyclic Agent | ⬜ Pendiente — router de intenciones, agente |
+| PR 6 | Scenarios + UI | ⬜ Pendiente — escenarios técnicos, Chainlit |
+| PR 7 | Observability | ⬜ Pendiente — LangSmith, métricas |
+| PR 8 | Deployment | ⬜ Pendiente — Docker, K8s, docs |
+
+---
+
+## Un aviso sobre los datos
+
+Los precios de CEDEARs y activos de EE.UU. vienen de **yfinance**. Los datos de instrumentos argentinos (bonos, LECAPs, tipo de cambio CCL, inflación) se manejan con archivos estáticos o valores que vos mismo podés cargar. No esperes cotizaciones en tiempo real: este asistente piensa en semanas y meses, no en segundos.
