@@ -14,9 +14,9 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ---
 
-## Estado actual: Phase 7 — Observability
+## Estado actual: MVP completo ✅
 
-La base, el motor de búsqueda, el agente conversacional, el análisis de cartera y la interfaz ya están firmes. Ahora el sistema tiene visibilidad completa: cada invocación del agente queda registrada en LangSmith (si configuraste la API key) y en un audit log local en formato JSON Lines. Además, el endpoint `/health` ahora verifica que SQLite y ChromaDB estén funcionando, y el nuevo endpoint `/metrics` te deja ver en tiempo real cuántas consultas se hicieron, qué intenciones se usaron, cuántas veces falló la puerta de evidencia y el tiempo promedio de respuesta.
+InverTranca AI está completo. Las 8 fases del plan están implementadas, testeadas y documentadas. El sistema levanta con `docker compose up`, expone una interfaz conversacional en Chainlit, y viene con manifiestos de Kubernetes listos para demostración. Las 7 capas requeridas del curso están cubiertas y verificadas — el detalle está en `docs/entrega.md`.
 
 Lo que funciona hoy:
 
@@ -96,7 +96,7 @@ invertranca-ai/
 ├── agente/             # Agente cíclico con LangGraph (Phase 5)
 ├── adaptadores_mcp/    # Herramientas financieras propias (Phase 3)
 ├── observabilidad/     # Trazas, métricas y audit log (Phase 7)
-├── despliegue/         # Docker y manifiestos de Kubernetes (Phase 8)
+├── despliegue/         # Dockerfiles, docker-compose, K8s manifests, deployment README
 ├── ui/                 # Interfaz con Chainlit (Phase 6)
 ├── data/               # SQLite y ChromaDB
 ├── tests/              # Tests
@@ -119,7 +119,7 @@ invertranca-ai/
 | PR 6a | LLM + Scenarios | ✅ Completado — CEDEAR whitelist, escenarios técnicos, integración LLM OpenCode Go |
 | PR 6b | Chainlit UI + Docker | ✅ Completado — interfaz Chainlit, docker-compose UI service |
 | PR 7 | Observability | ✅ Completado — LangSmith traces, audit log JSON Lines, `/metrics`, `/health` con checks reales |
-| PR 8 | Deployment | ⬜ Pendiente — Docker, K8s, docs |
+| PR 8 | Deployment | ✅ Completado — Dockerfiles hardened, K8s manifests, deployment README, docs/entrega.md |
 
 ---
 

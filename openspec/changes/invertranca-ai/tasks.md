@@ -96,7 +96,7 @@ Chain strategy: stacked-to-main
 
 ## Phase 8: Deployment + Docs (Days 20–21)
 
-- [ ] 8.1 Create `despliegue/docker/Dockerfile.api` and `Dockerfile.ui`.
-- [ ] 8.2 Add `despliegue/docker/docker-compose.yml` with health checks.
-- [ ] 8.3 Add K8s manifests: namespace, configmap, deployment, service.
-- [ ] 8.4 Write deployment README and run `docker compose up` verification.
+- [x] 8.1 Create `despliegue/docker/Dockerfile.api` and `Dockerfile.ui`.
+- [x] 8.2 Add `despliegue/docker/docker-compose.yml` with health checks.
+- [x] 8.3 Add K8s manifests: namespace, configmap, deployment, service.
+- [x] 8.4 Write deployment README and run `docker compose up` verification.
