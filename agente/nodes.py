@@ -5,20 +5,79 @@ that the LangGraph runtime merges back into the shared state.
 
 Intent routing (§5.1), tool orchestration (§5.3), evidence gate (§5.4),
 and retry handling (§5.5) all live here.
+
+Phase 6 adds LLM integration via OpenAI-compatible client for scenario
+generation and optional low-confidence router fallback.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import time
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
+from openai import OpenAI
 
 from agente.state import AgentState
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+# ── LLM client (lazy singleton) ───────────────────────────────────────────
+
+_llm_client: OpenAI | None = None
+
+
+def _get_llm() -> OpenAI:
+    """Return (or create) an OpenAI-compatible client pointing at the
+    configured OpenCode Go endpoint."""
+    global _llm_client
+    if _llm_client is None:
+        _llm_client = OpenAI(
+            api_key=settings.OPENAI_API_KEY,
+            base_url=settings.OPENAI_BASE_URL,
+        )
+        logger.info("LLM client initialised → %s", settings.OPENAI_BASE_URL)
+    return _llm_client
+
+
+def _call_llm(prompt: str, system: str = "", max_tokens: int | None = None) -> str:
+    """Send a prompt to the LLM and return the text response.
+
+    Args:
+        prompt: The user/content prompt.
+        system: Optional system message.
+        max_tokens: Override ``settings.LLM_MAX_TOKENS``.
+
+    Returns:
+        The generated text, or a fallback message on error.
+    """
+    if not settings.OPENAI_API_KEY:
+        return prompt  # no-op when no key configured
+
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+
+    try:
+        client = _get_llm()
+        response = client.chat.completions.create(
+            model=settings.LLM_MODEL,
+            messages=messages,  # type: ignore[arg-type]
+            temperature=settings.LLM_TEMPERATURE,
+            max_tokens=max_tokens or settings.LLM_MAX_TOKENS,
+        )
+        content = response.choices[0].message.content or ""
+        logger.info("LLM call → %d tokens used", response.usage.total_tokens if response.usage else 0)
+        return content
+    except Exception as exc:
+        logger.warning("LLM call failed (%s) — falling back to prompt", exc)
+        time.sleep(0.5)  # brief backoff
+        return prompt
 
 # ── intent keywords mapping (fast path, no LLM call) ──────────────────────
 
@@ -151,6 +210,26 @@ def router_node(state: AgentState) -> dict[str, Any]:
         return {}
 
     intent, confidence = _rule_router(text)
+
+    # ── LLM fallback for low-confidence keyword classification ─────────
+    if (intent == "" or confidence < settings.INTENT_CONFIDENCE_THRESHOLD) and settings.OPENAI_API_KEY:
+        try:
+            llm_intent = _call_llm(
+                prompt=f"Clasificá la intención de este mensaje en UNA sola palabra: "
+                f"educativa, activo, cartera, alerta, hipotesis, comparacion, contexto. "
+                f"Mensaje: {text}",
+                system="Sos un clasificador de intenciones. Respondé solo con la palabra exacta.",
+                max_tokens=16,
+            )
+            llm_intent = llm_intent.strip().lower().rstrip(".")
+            valid = {"educativa", "activo", "cartera", "alerta", "hipotesis", "comparacion", "contexto"}
+            if llm_intent in valid:
+                intent = llm_intent
+                confidence = 0.8
+                logger.info("router → LLM fallback classified as %r", intent)
+        except Exception:
+            pass  # keep keyword result
+
     entities = _extract_entities(text)
 
     # ── determine missing fields ─────────────────────────────────────────
@@ -323,6 +402,10 @@ def generate_node(state: AgentState) -> dict[str, Any]:
 
     The generated text is stored as ``draft_answer``; evidence validation
     happens in the next node.
+
+    Phase 6: for ``activo`` intent, integrates LLM-driven scenario generation
+    using the OpenCode Go API.  Falls back to the built-in scenario generator
+    when the LLM key is not configured.
     """
     intent = state.get("intent", "contexto")
     docs = state.get("retrieved_docs", [])
@@ -340,17 +423,68 @@ def generate_node(state: AgentState) -> dict[str, Any]:
         human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
         question = human_msgs[-1].content if human_msgs else ""
 
-        draft = (
-            f"{context}\n\n---\n\nPregunta: {question}\n\n"
-            f"Respondé en español, citando la fuente y página entre corchetes.\n"
-            f"Si la respuesta no está en los fragmentos, decí 'No encontré evidencia en el material del curso para responder eso.'."
+        system = (
+            "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+            "Respondé en español. Citá las fuentes entre corchetes: [source: archivo, page N]. "
+            "Si la respuesta no está en los fragmentos, decí claramente: "
+            "'No encontré evidencia en el material del curso para responder eso.'."
+        )
+        draft = _call_llm(
+            prompt=f"Fragmentos del curso:\n\n{context}\n\nPregunta: {question}",
+            system=system,
         )
         return {"draft_answer": draft}
 
-    # ── cartera / activo: format tool results ───────────────────────────
+    # ── activo: scenario generation via LLM ────────────────────────────
+    if intent == "activo" and tool_results:
+        ticker = entities.get("ticker", "")
+        # Extract indicator data from the first successful tool result
+        indicators: dict[str, Any] = {}
+        for tr in tool_results:
+            if tr.get("ok") and isinstance(tr.get("data"), dict):
+                data = tr["data"]
+                if "ema_20" in data:
+                    indicators = data
+                    break
+
+        if indicators and ticker:
+            try:
+                from orquestacion.cedears import resolve_ticker
+                from orquestacion.scenarios import generate_scenarios, is_rag_available
+
+                us_ticker, company = resolve_ticker(ticker)
+                scenarios_data = generate_scenarios(us_ticker, indicators)
+                rag_available = is_rag_available()
+                label_note = (
+                    "" if rag_available
+                    else "\n⚠️ **Este análisis es un borrador — no fue verificado con el material del curso.**"
+                )
+
+                # Build a structured prompt for the LLM
+                scenario_prompt = _format_scenario_prompt(
+                    ticker=ticker,
+                    company=company,
+                    scenarios_data=scenarios_data,
+                    label_note=label_note,
+                )
+                system = (
+                    "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+                    "Generá escenarios como HIPÓTESIS educativas, nunca recomendaciones de inversión. "
+                    "Respondé en español, con formato claro para tarjetas de Chainlit. "
+                    "Incluí siempre un disclaimer de que esto es análisis educativo, no asesoramiento financiero."
+                )
+                draft = _call_llm(prompt=scenario_prompt, system=system)
+                return {"draft_answer": draft}
+            except ValueError as exc:
+                # Ticker not in whitelist
+                return {"draft_answer": str(exc)}
+            except Exception as exc:
+                logger.warning("Scenario generation failed: %s — falling back", exc)
+
+    # ── cartera / other tool results: format for LLM ────────────────────
     if tool_results:
         parts: list[str] = []
-        for i, tr in enumerate(tool_results):
+        for tr in tool_results:
             if tr.get("ok") and tr.get("data"):
                 data = tr["data"]
                 if isinstance(data, dict):
@@ -364,16 +498,74 @@ def generate_node(state: AgentState) -> dict[str, Any]:
 
         summary = "\n".join(parts)
         ticker = entities.get("ticker", "")
-        draft = (
+        system = (
+            "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+            "Resumí estos datos en español de forma clara, sin dar consejos de inversión. "
+            "Etiquetá los escenarios como hipótesis. Respondé en formato markdown."
+        )
+        prompt = (
             f"Datos obtenidos:\n{summary}\n\n"
             f"{'Ticker: ' + ticker + '.' if ticker else ''}"
-            f"Resumí estos datos en español para el usuario de forma clara, "
-            f"sin dar consejos de inversión. Etiquetá los escenarios como hipótesis."
         )
+        draft = _call_llm(prompt=prompt, system=system)
         return {"draft_answer": draft}
 
     # ── alerta / hipotesis / contexto: simple confirmation ──────────────
     return {"draft_answer": "Procesado."}
+
+
+def _format_scenario_prompt(
+    ticker: str,
+    company: str,
+    scenarios_data: dict[str, Any],
+    label_note: str = "",
+) -> str:
+    """Format scenario data into a structured LLM prompt for Chainlit cards.
+
+    Produces a prompt that asks the LLM to generate clean markdown suitable
+    for Chainlit's ``cl.Message`` elements.
+    """
+    indicators = scenarios_data.get("indicators_summary", {})
+    scenarios = scenarios_data.get("scenarios", [])
+
+    lines = [
+        f"Generá un análisis educativo de escenarios técnicos para {ticker} ({company}).",
+        f'{label_note or ""}',
+        "",
+        "**Indicadores técnicos:**",
+        f"- EMA 20: {indicators.get('ema_20', 'N/D')}",
+        f"- EMA 50: {indicators.get('ema_50', 'N/D')}",
+        f"- EMA 200: {indicators.get('ema_200', 'N/D')}",
+        f"- RSI 14: {indicators.get('rsi_14', 'N/D')}",
+        f"- ATR 14: {indicators.get('atr_14', 'N/D')}",
+        f"- Tendencia: {indicators.get('trend', 'N/D')}",
+        f"- Momentum: {indicators.get('momentum', 'N/D')}",
+    ]
+
+    macd = indicators.get("macd_signal", "")
+    if macd:
+        lines.append(f"- {macd}")
+    lines.append(f"- Fecha de cálculo: {indicators.get('calc_date', 'N/D')}")
+    lines.append("")
+
+    for i, s in enumerate(scenarios, 1):
+        emoji = {"alcista": "📈", "base": "📊", "bajista": "📉"}.get(s["type"], "➡️")
+        lines.append(f"**Escenario {i}: {emoji} {s['type'].upper()}**")
+        lines.append(f"- Tesis: {s['thesis']}")
+        lines.append(f"- Confirmación necesaria: {s['confirmation']}")
+        lines.append(f"- Invalidación: {s['invalidation']}")
+        lines.append(f"- Riesgo máximo estimado: {s['risk_max']}")
+        lines.append(f"- Objetivo: {s['objective']}")
+        lines.append(f"- Impacto en cartera: {s['portfolio_impact']}")
+        lines.append("")
+
+    lines.append(
+        "⚠️ **Disclaimer**: Esto es una hipótesis educativa basada en indicadores "
+        "técnicos. No es una recomendación de compra ni venta. Los escenarios "
+        "representan posibilidades, no certezas."
+    )
+
+    return "\n".join(lines)
 
 
 def _summarise_tool_data(data: dict[str, Any], max_keys: int = 12) -> str:
@@ -398,9 +590,20 @@ def _summarise_tool_data(data: dict[str, Any], max_keys: int = 12) -> str:
 def evidence_gate_node(state: AgentState) -> dict[str, Any]:
     """Check whether the draft answer contains citations or a 'no evidence'
     disclaimer.  Routes back to ``generate`` on failure (up to 2 retries).
+
+    Phase 6: intents like ``activo`` and ``cartera`` pass through when
+    they contain tool data (they don't need PDF citations).  Only
+    ``educativa`` and ``comparacion`` require citation validation.
     """
     draft = state.get("draft_answer", "")
+    intent = state.get("intent", "")
     retry_count = state.get("retry_count", 0)
+
+    # ── intents that don't require RAG citations ────────────────────────
+    if intent in ("activo", "cartera", "contexto", "alerta", "hipotesis"):
+        if draft.strip() and draft.strip() != "Procesado.":
+            logger.info("evidence_gate → passed (non-RAG intent=%r)", intent)
+            return {"evidence_passed": True}
 
     # An evidence citation looks like [source: ..., page N]
     has_citation = bool(re.search(r"\[source:\s*.+?,\s*page\s*\d+\]", draft, re.IGNORECASE))

@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     HF_TOKEN: str = ""
     HF_EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+    # ── OpenCode Go (LLM primary — OpenAI-compatible) ──────────────────
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = "https://opencode.ai/zen/go/v1"
+    LLM_MODEL: str = "opencode-go/deepseek-v4-pro"
+    LLM_TEMPERATURE: float = 0.3
+    LLM_MAX_TOKENS: int = 1024
+
     # ── LangSmith ──────────────────────────────────────────────────────
     LANGSMITH_API_KEY: str = ""
     LANGSMITH_PROJECT: str = "invertranca-ai"

@@ -29,7 +29,8 @@ Chain strategy: stacked-to-main
 | 3b | MCP Portfolio: portfolio, alerts, thesis, comparison | PR 3b | PR 3a |
 | 4 | Portfolio upload, allocation, concentration | PR 4 | PR 1, PR 3a |
 | 5 | LangGraph router, follow-ups, evidence gate | PR 5 | PR 2b, PR 3b |
-| 6 | Technical scenarios + Chainlit UI | PR 6 | PR 3b, PR 5 |
+| 6a | LLM integration + technical scenarios | PR 6a | PR 3b, PR 5 |
+| 6b | Chainlit UI + Docker Compose UI service | PR 6b | PR 6a |
 | 7 | LangSmith traces, audit log, metrics, health | PR 7 | prior |
 | 8 | Docker Compose, K8s manifests, docs | PR 8 | PR 7 |
 
@@ -72,12 +73,19 @@ Chain strategy: stacked-to-main
 - [x] 5.3 Add `agente/persistence.py` and wire `/chat` endpoint.
 - [x] 5.4 Test end-to-end flows for all intents.
 
-## Phase 6: Technical Scenarios + UI (Days 15–17)
+## Phase 6a: LLM Integration + Technical Scenarios (Days 15–16)
 
-- [ ] 6.1 Add CEDEAR whitelist and yfinance mapping.
-- [ ] 6.2 Build bullish/base/bearish scenario generator with draft label.
+- [x] 6.1 Add CEDEAR whitelist and yfinance mapping.
+- [x] 6.2 Build bullish/base/bearish scenario generator with draft label.
+- [x] 6a.3 Integrate LLM via OpenCode Go (OpenAI-compatible) into agente/nodes.py.
+- [x] 6a.4 Add LLM settings to config/settings.py and .env.example.
+- [x] 6a.5 Add openai dependency to pyproject.toml.
+
+## Phase 6b: Chainlit UI + Docker (Day 17)
+
 - [ ] 6.3 Create Chainlit `ui/app.py` with sidebar tabs and quick actions.
 - [ ] 6.4 Verify META scenario flow and sidebar rendering.
+- [ ] 6b.3 Add .chainlit/config.toml and ui service to docker-compose.yml.
 
 ## Phase 7: Observability (Days 18–19)
 
