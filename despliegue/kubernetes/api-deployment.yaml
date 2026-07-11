@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invertranca-api
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-api
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: invertranca-api
+  template:
+    metadata:
+      labels:
+        app: invertranca-api
+    spec:
+      containers:
+        - name: api
+          image: invertranca-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: invertranca-config
+            - secretRef:
+                name: invertranca-secrets
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: storage
+              mountPath: /app/storage
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: invertranca-data-pvc
+        - name: storage
+          persistentVolumeClaim:
+            claimName: invertranca-storage-pvc

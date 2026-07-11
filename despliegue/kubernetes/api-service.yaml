@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: invertranca-api
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-api
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  type: ClusterIP
+  selector:
+    app: invertranca-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

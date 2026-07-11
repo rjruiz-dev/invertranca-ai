@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invertranca-ui
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-ui
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: invertranca-ui
+  template:
+    metadata:
+      labels:
+        app: invertranca-ui
+    spec:
+      containers:
+        - name: ui
+          image: invertranca-ui:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8501
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: invertranca-config
+            - secretRef:
+                name: invertranca-secrets
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: API_HOST
+              value: "invertranca-api"
+            - name: API_PORT
+              value: "8000"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8501
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8501
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2

@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invertranca-config
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-ai
+data:
+  # ── Service ─────────────────────────────────────────────────────────────
+  API_HOST: "0.0.0.0"
+  API_PORT: "8000"
+  CHAINLIT_PORT: "8501"
+  LOG_LEVEL: "INFO"
+
+  # ── ChromaDB ────────────────────────────────────────────────────────────
+  CHROMA_HOST: "chromadb"
+  CHROMA_PORT: "8000"
+  CHROMA_COLLECTION: "invertranca_course"
+
+  # ── LLM ─────────────────────────────────────────────────────────────────
+  OPENAI_BASE_URL: "https://opencode.ai/zen/go/v1"
+  LLM_MODEL: "opencode-go/deepseek-v4-pro"
+  LLM_TEMPERATURE: "0.3"
+  LLM_MAX_TOKENS: "1024"
+  GEMINI_MODEL: "gemini-2.0-flash"
+  GEMINI_EMBEDDING_MODEL: "models/gemini-embedding-001"
+  HF_EMBEDDING_MODEL: "sentence-transformers/all-MiniLM-L6-v2"
+
+  # ── LangSmith ───────────────────────────────────────────────────────────
+  LANGSMITH_PROJECT: "invertranca-ai"
+  LANGCHAIN_TRACING_V2: "false"
+
+  # ── Token Control ───────────────────────────────────────────────────────
+  MAX_RESPONSE_TOKENS: "512"
+  MAX_HISTORY_MESSAGES: "6"
+  MAX_CHUNK_TOKENS: "512"
+  CHUNK_OVERLAP: "100"
+  RETRIEVAL_K: "10"
+  RERANK_TOP_K: "3"
+  MAX_CONTEXT_TOKENS: "1500"
+  MAX_TOOL_OUTPUT_TOKENS: "500"
+  MAX_PORTFOLIO_SUMMARY_TOKENS: "400"
+  MAX_INDICATOR_TOKENS: "400"
+  MAX_ALERT_SUMMARY_TOKENS: "200"
+  MAX_THESIS_SUMMARY_TOKENS: "200"
+  MAX_RATIONALE_TOKENS: "200"
+
+  # ── Agent ───────────────────────────────────────────────────────────────
+  MAX_RETRY_COUNT: "2"
+  INTENT_CONFIDENCE_THRESHOLD: "0.7"
+  CONCENTRATION_THRESHOLD: "0.20"
+
+  # ── Audit ───────────────────────────────────────────────────────────────
+  AUDIT_LOG_MAX_BYTES: "10485760"
+  AUDIT_LOG_BACKUP_COUNT: "5"
+
+  # ── Demo RBAC ───────────────────────────────────────────────────────────
+  DEMO_USER_ID: "demo"

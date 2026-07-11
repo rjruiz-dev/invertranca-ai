@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: invertranca-chromadb
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-chromadb
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  type: ClusterIP
+  selector:
+    app: invertranca-chromadb
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

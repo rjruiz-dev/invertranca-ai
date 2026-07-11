@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-ai
+    app.kubernetes.io/part-of: invertranca-ai
