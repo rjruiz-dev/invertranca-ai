@@ -1,22 +1,51 @@
-FROM python:3.11-slim
+# ── Build stage: install Python dependencies ──────────────────────────────
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
-# Install curl for health-check probes
+# Install build tools needed by some packages (sentence-transformers, etc.)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml .
+RUN pip install --no-cache-dir --user . "uvicorn[standard]"
+
+# ── Runtime stage: production image ────────────────────────────────────────
+FROM python:3.11-slim AS runtime
+
+# Install only curl for health-check probes
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies (runtime only, no dev extras)
-COPY pyproject.toml .
-RUN pip install --no-cache-dir . "uvicorn[standard]"
+# Create non-root user
+RUN groupadd --system appuser \
+    && useradd --system --gid appuser --create-home --home-dir /app appuser
+
+# Copy installed packages from builder
+COPY --from=builder /root/.local /home/appuser/.local
 
 # Copy application source
-COPY . .
+WORKDIR /app
+COPY --chown=appuser:appuser . .
 
-# Create runtime directories
-RUN mkdir -p /app/data /app/storage
+# Create runtime directories with correct ownership
+RUN mkdir -p /app/data /app/storage \
+    && chown -R appuser:appuser /app/data /app/storage
+
+# Switch to non-root user
+USER appuser
+
+# Ensure local bin is on PATH
+ENV PATH="/home/appuser/.local/bin:$PATH"
+ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
 
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
