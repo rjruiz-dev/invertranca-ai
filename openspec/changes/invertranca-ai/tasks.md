@@ -89,10 +89,10 @@ Chain strategy: stacked-to-main
 
 ## Phase 7: Observability (Days 18–19)
 
-- [ ] 7.1 Configure LangSmith tracing in `observabilidad/langsmith_config.py`.
-- [ ] 7.2 Implement `observabilidad/audit.py` with JSON Lines rotation.
-- [ ] 7.3 Add metrics and complete `/health` with SQLite/Chroma checks.
-- [ ] 7.4 Test audit log contains expected node transitions.
+- [x] 7.1 Configure LangSmith tracing in `observabilidad/langsmith_config.py`.
+- [x] 7.2 Implement `observabilidad/audit.py` with JSON Lines rotation.
+- [x] 7.3 Add metrics and complete `/health` with SQLite/Chroma checks.
+- [x] 7.4 Test audit log contains expected node transitions.
 
 ## Phase 8: Deployment + Docs (Days 20–21)
 
