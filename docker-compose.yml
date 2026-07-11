@@ -1,6 +1,15 @@
+# ════════════════════════════════════════════════════════════════════════════
+# InverTranca AI — Docker Compose (root convenience copy)
+# ════════════════════════════════════════════════════════════════════════════
+# Convenience copy — the canonical version is at despliegue/docker/.
+# Run from the project root:
+#   docker compose up -d
+# ════════════════════════════════════════════════════════════════════════════
+
 version: "3.9"
 
 services:
+  # ── FastAPI backend + LangGraph agent + MCP tools ───────────────────────
   api:
     build:
       context: .
@@ -25,7 +34,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1G"
+        reservations:
+          cpus: "0.5"
+          memory: "512M"
+    restart: unless-stopped
 
+  # ── Chainlit UI ─────────────────────────────────────────────────────────
   ui:
     build:
       context: .
@@ -47,7 +67,18 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512M"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    restart: unless-stopped
 
+  # ── ChromaDB vector store ───────────────────────────────────────────────
   chromadb:
     image: chromadb/chroma:latest
     container_name: invertranca-chromadb
@@ -62,3 +93,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512M"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    restart: unless-stopped

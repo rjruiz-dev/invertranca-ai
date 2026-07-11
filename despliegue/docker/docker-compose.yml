@@ -1,0 +1,107 @@
+# ════════════════════════════════════════════════════════════════════════════
+# InverTranca AI — Docker Compose Local Deployment
+# ════════════════════════════════════════════════════════════════════════════
+# Usage:
+#   cp .env.example .env
+#   docker compose -f despliegue/docker/docker-compose.yml up -d
+#
+# Services: api (FastAPI agent), ui (Chainlit), chromadb (vector store)
+# ════════════════════════════════════════════════════════════════════════════
+
+version: "3.9"
+
+services:
+  # ── FastAPI backend + LangGraph agent + MCP tools ───────────────────────
+  api:
+    build:
+      context: ../..
+      dockerfile: despliegue/docker/Dockerfile.api
+    container_name: invertranca-api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - CHROMA_HOST=chromadb
+      - CHROMA_PORT=8000
+    env_file:
+      - ../../.env
+    volumes:
+      - ../../data:/app/data
+      - ../../storage:/app/storage
+    depends_on:
+      chromadb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1G"
+        reservations:
+          cpus: "0.5"
+          memory: "512M"
+    restart: unless-stopped
+
+  # ── Chainlit UI ─────────────────────────────────────────────────────────
+  ui:
+    build:
+      context: ../..
+      dockerfile: despliegue/docker/Dockerfile.ui
+    container_name: invertranca-ui
+    ports:
+      - "${CHAINLIT_PORT:-8501}:8501"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - API_HOST=api
+      - API_PORT=8000
+    env_file:
+      - ../../.env
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512M"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    restart: unless-stopped
+
+  # ── ChromaDB vector store ───────────────────────────────────────────────
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: invertranca-chromadb
+    ports:
+      - "${CHROMA_PORT:-8002}:8000"
+    volumes:
+      - ../../data/chroma_db:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512M"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    restart: unless-stopped
