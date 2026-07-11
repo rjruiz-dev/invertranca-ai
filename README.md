@@ -14,12 +14,19 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ---
 
-## Estado actual: Phase 3 — MCP Financial Tools
+## Estado actual: Phase 5 — Cyclic Agent
 
-La base y el motor de búsqueda ya están firmes. Ahora el sistema ya sabe hablar de finanzas: puede consultar precios de mercado, calcular indicadores técnicos, analizar carteras y gestionar alertas e hipótesis de inversión. Todo validado con Pydantic y con control de acceso básico (RBAC demo).
+La base y el motor de búsqueda ya están firmes. El sistema ahora habla de finanzas: consulta precios de mercado, calcula indicadores técnicos, analiza carteras y gestiona alertas e hipótesis de inversión. Con la Phase 4, podés subir tu Excel de Bullmarket y ver cómo está distribuida y concentrada tu cartera. Y con la Phase 5, el agente de LangGraph ya está vivo: entiende tu intención, te pide lo que falta, ejecuta herramientas y solo responde cuando tiene evidencia.
 
 Lo que funciona hoy:
 
+- **Agente cíclico LangGraph** (`agente/`): máquina de estados con 7 nodos — router, ask_missing, retrieve, tool_executor, generate, evidence_gate y respond.
+- **Enrutamiento por intención**: el agente detecta si tu pregunta es educativa, sobre tu cartera, un activo, una alerta, una hipótesis, una comparación o contexto propio. Clasificación por palabras clave, sin usar tokens del LLM.
+- **Seguimiento de datos faltantes**: si el agente necesita un ticker, timeframe o precio objetivo y vos no lo diste, te pregunta antes de ejecutar herramientas.
+- **Orquestación de herramientas**: según la intención, el agente llama a las herramientas MCP que corresponden — cotizaciones, indicadores, cartera, alertas, hipótesis o comparación.
+- **Puerta de evidencia** (`evidence_gate`): toda respuesta generada pasa por un validador que busca citas del estilo `[source: archivo.pdf, page 3]`. Si no hay evidencia ni disclaimer, se reintenta (máximo 2 veces). Si se agotan los reintentos, responde con "No encontré evidencia en el material del curso".
+- **Persistencia de conversaciones**: cada hilo de chat se guarda en SQLite (`checkpoints`), así podés retomar una conversación exactamente donde la dejaste.
+- **Endpoint `/chat`**: FastAPI expone `POST /chat` que recibe `{message, thread_id}` y devuelve la respuesta del agente con la intención detectada, si pasó la puerta de evidencia y cuántos reintentos usó.
 - **Servidor MCP interno** (`adaptadores_mcp/mcp_server.py`): 10 herramientas financieras registradas con esquemas JSON para descubrimiento automático.
 - **Cotizaciones** (`get_quote`): precio actual de cualquier ticker de EE.UU., con caché en SQLite para no saturar yfinance.
 - **Indicadores técnicos** (`calculate_indicators`): EMA 20/50/200, RSI 14, MACD, ATR y volumen, con marcos temporales 1d/1wk/1mo.
@@ -27,12 +34,13 @@ Lo que funciona hoy:
 - **Alertas** (`create_alert`): crear alertas de precio con condición (> o <) y precio objetivo. Persistidas en SQLite.
 - **Hipótesis** (`create_thesis`, `close_thesis`, `list_theses`): registrar, cerrar y comparar predicciones (bullish/bearish/neutral) contra el resultado real.
 - **Comparación** (`compare_instruments`): análisis lado a lado de dos instrumentos con datos de mercado.
-- **Validación Pydantic** en todas las herramientas: los inputs se validan antes de ejecutar. Errores estructurados.
-- **RBAC demo**: todas las herramientas requieren `user_id="demo"`; cualquier otro valor es rechazado.
-- **48 tests unitarios** que cubren registro de herramientas, RBAC, validación, lógica de caché, indicadores, cartera, alertas, hipótesis y comparación.
-- **FastAPI** con `/health`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
-
-La caché de cotizaciones evita llamadas repetidas a yfinance, y todas las herramientas devuelven un contrato uniforme: `{ok, data, error, meta}`.
+- **Subir portfolio** (`POST /portfolio/upload`): aceptás un Excel de Bullmarket o CSV y el sistema parsea las operaciones, valida las columnas esperadas, y las guarda con precisión Decimal en SQLite.
+- **Parser de Bullmarket** (`portfolio/parser.py`): mapea las 10 columnas del formato estándar de Bullmarket al esquema de `operaciones`. Soporta 12 tipos de operación.
+- **Clasificador de activos**: cataloga 60+ especies entre CEDEARs, acciones argentinas, bonos soberanos/provinciales y FCIs.
+- **Validación Pydantic** en todas las herramientas: los inputs se validan antes de ejecutar.
+- **RBAC demo**: todas las herramientas requieren `user_id="demo"`.
+- **181 tests unitarios y de integración** (72 nuevos en Phase 5) cubriendo enrutamiento de las 7 intenciones, extracción de entidades, seguimiento de datos faltantes, puerta de evidencia, reintentos, persistencia de checkpoints, endpoint `/chat`, flujos E2E por intención, y toda la suite previa de fases anteriores.
+- **FastAPI** con `/health`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
 ---
 
@@ -88,6 +96,7 @@ Vos escribís en el chat (Chainlit)
 invertranca-ai/
 ├── api/                # Endpoints de FastAPI
 ├── config/             # Configuración centralizada y logging
+├── portfolio/          # Subida, parseo y análisis de cartera (Phase 4)
 ├── retrieval/          # Carga de PDFs y búsqueda vectorial (Phase 2)
 ├── ranking/            # Re-ranker para priorizar mejores respuestas (Phase 2)
 ├── orquestacion/       # Cadenas de LangChain
@@ -110,10 +119,10 @@ invertranca-ai/
 | PR 1 | Foundation | ✅ Completado — scaffold, config, SQLite, `/health` |
 | PR 2a | RAG Core | ✅ Completado — ingestión, embeddings, vector store, reranker |
 | PR 2b | RAG CLI + Tests | ✅ Completado — CLI de ingestión PDFs, fixtures |
-| PR 3a | MCP Core Tools | ✅ Completado — 2 herramientas (quotes, indicators), validación Pydantic, 22 tests |
-| PR 3b | MCP Portfolio Tools | ✅ Completado — portfolio, alerts, thesis, comparison, 28 tests adicionales |
-| PR 4 | Portfolio Analysis | ⬜ Pendiente — subir Excel, concentración |
-| PR 5 | Cyclic Agent | ⬜ Pendiente — router de intenciones, agente |
+| PR 3a | MCP Core Tools | ✅ Completado — 2 herramientas (quotes, indicators), validación Pydantic |
+| PR 3b | MCP Portfolio Tools | ✅ Completado — portfolio, alerts, thesis, comparison |
+| PR 4 | Portfolio Analysis | ✅ Completado — upload de Excel, parser Bullmarket, asignación y concentración |
+| PR 5 | Cyclic Agent | ✅ Completado — LangGraph router, 7 intenciones, follow-ups, evidence gate, `/chat` |
 | PR 6 | Scenarios + UI | ⬜ Pendiente — escenarios técnicos, Chainlit |
 | PR 7 | Observability | ⬜ Pendiente — LangSmith, métricas |
 | PR 8 | Deployment | ⬜ Pendiente — Docker, K8s, docs |

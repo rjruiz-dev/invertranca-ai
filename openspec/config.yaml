@@ -1,0 +1,85 @@
+# openspec/config.yaml
+schema: spec-driven
+
+context: |
+  InverTranca AI — AI-powered financial analysis and education assistant for
+  Argentine investors. RAG over private investment course PDFs, market data
+  tools, portfolio analysis, and LangGraph agentic flows.
+  Stack: Python 3.10.x (host), FastAPI, LangChain + LangGraph, Chainlit,
+  ChromaDB, SQLite, yfinance/pandas, Docker + docker-compose, K8s manifests,
+  LangSmith.
+  Architecture: Agent-based with RAG pipeline, conversational UI via Chainlit,
+  REST API via FastAPI.
+
+strict_tdd: false
+strict_tdd_reason: >
+  No test runner configured yet — project is blank. Install pytest to enable.
+  See testing-capabilities below for expected tooling.
+
+testing:
+  runner:
+    framework: pytest
+    command: "pytest"
+    status: pending_install
+  layers:
+    unit:
+      available: false
+      tool: pytest
+      note: Install pytest; expected default for Python/FastAPI projects.
+    integration:
+      available: false
+      tool: httpx (FastAPI TestClient)
+      note: Install httpx; needed for FastAPI endpoint testing.
+    e2e:
+      available: false
+      tool: null
+      note: Not yet scoped; Chainlit UI may need Playwright or similar.
+  coverage:
+    available: false
+    command: "pytest --cov=./"
+    tool: pytest-cov
+    note: Install pytest-cov.
+  quality:
+    linter:
+      available: false
+      tool: ruff
+      command: "ruff check ."
+    type_checker:
+      available: false
+      tool: mypy
+      command: "mypy ."
+    formatter:
+      available: false
+      tool: ruff
+      command: "ruff format ."
+
+rules:
+  proposal:
+    - Include rollback plan for risky changes
+    - State the problem, scope, and approach clearly
+  specs:
+    - Use Given/When/Then for scenarios
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY)
+  design:
+    - Include sequence diagrams for agent flows and RAG pipelines
+    - Document architecture decisions with rationale (ADR-style)
+    - Describe LangGraph graph structure and state schema
+  tasks:
+    - Group by phase, use hierarchical numbering
+    - Keep tasks completable in one session
+  apply:
+    - Follow existing code patterns
+    tdd: false
+    test_command: ""
+  verify:
+    test_command: "pytest"
+    build_command: "docker compose build"
+    coverage_threshold: 0
+  archive:
+    - Warn before merging destructive deltas
+
+preflight:
+  execution_mode: interactive
+  artifact_store: openspec
+  pr_strategy: ask-always
+  review_budget: 800

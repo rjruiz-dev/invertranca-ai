@@ -60,17 +60,17 @@ Chain strategy: stacked-to-main
 
 ## Phase 4: Portfolio Analysis (Days 9–11)
 
-- [ ] 4.1 Add portfolio upload endpoint and `portfolio/parser.py` for Excel/CSV.
-- [ ] 4.2 Build schema validator and map rows to `operaciones` with `Decimal`.
-- [ ] 4.3 Implement allocation by ticker and asset class.
-- [ ] 4.4 Implement concentration analysis and test with Bullmarket Excel.
+- [x] 4.1 Add portfolio upload endpoint and `portfolio/parser.py` for Excel/CSV.
+- [x] 4.2 Build schema validator and map rows to `operaciones` with `Decimal`.
+- [x] 4.3 Implement allocation by ticker and asset class.
+- [x] 4.4 Implement concentration analysis and test with Bullmarket Excel.
 
 ## Phase 5: Cyclic Agent (Days 12–14)
 
-- [ ] 5.1 Define `agente/state.py` TypedDict and `agente/nodes.py` core nodes.
-- [ ] 5.2 Build `agente/graph_builder.py` with retry cap of 2.
-- [ ] 5.3 Add `agente/persistence.py` and wire `/chat` endpoint.
-- [ ] 5.4 Test end-to-end flows for all intents.
+- [x] 5.1 Define `agente/state.py` TypedDict and `agente/nodes.py` core nodes.
+- [x] 5.2 Build `agente/graph_builder.py` with retry cap of 2.
+- [x] 5.3 Add `agente/persistence.py` and wire `/chat` endpoint.
+- [x] 5.4 Test end-to-end flows for all intents.
 
 ## Phase 6: Technical Scenarios + UI (Days 15–17)
 
