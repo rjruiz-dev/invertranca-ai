@@ -83,9 +83,9 @@ Chain strategy: stacked-to-main
 
 ## Phase 6b: Chainlit UI + Docker (Day 17)
 
-- [ ] 6.3 Create Chainlit `ui/app.py` with sidebar tabs and quick actions.
-- [ ] 6.4 Verify META scenario flow and sidebar rendering.
-- [ ] 6b.3 Add .chainlit/config.toml and ui service to docker-compose.yml.
+- [x] 6.3 Create Chainlit `ui/app.py` with sidebar tabs and quick actions.
+- [x] 6.4 Verify META scenario flow and sidebar rendering.
+- [x] 6b.3 Add .chainlit/config.toml and ui service to docker-compose.yml.
 
 ## Phase 7: Observability (Days 18–19)
 

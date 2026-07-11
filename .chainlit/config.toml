@@ -1,0 +1,13 @@
+[project]
+# Run with: chainlit run ui/app.py --port 8501
+name = "InverTranca AI"
+enable_telemetry = false
+
+[UI]
+name = "InverTranca AI"
+description = "Asistente educativo para inversores argentinos"
+default_expand_messages = true
+hide_cot = true
+
+[features]
+spontaneous_file_upload = { enabled = true, max_size_mb = 10, max_files = 3 }

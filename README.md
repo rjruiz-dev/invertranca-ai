@@ -14,35 +14,28 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ---
 
-## Estado actual: Phase 6a — LLM Integration + Technical Scenarios
+## Estado actual: Phase 6 — Technical Scenarios + Chainlit UI
 
-La base, el motor de búsqueda, el agente conversacional y el análisis de cartera ya están firmes. Ahora el sistema genera escenarios técnicos para CEDEARs usando indicadores reales de mercado, y el agente ya habla con un LLM real (OpenCode Go, endpoint OpenAI-compatible) para respuestas más ricas. Podés pedir análisis de cualquier CEDEAR del universo soportado (META, AAPL, TSLA, KO, GGAL y 30+ más).
+La base, el motor de búsqueda, el agente conversacional y el análisis de cartera ya están firmes. Ahora el sistema tiene interfaz propia y genera escenarios técnicos para CEDEARs. Podés chatear desde Chainlit, subir tu Excel de Bullmarket arrastrándolo a la ventana, y pedir análisis de cualquier CEDEAR del universo soportado (META, AAPL, TSLA, KO, GGAL y 30+ más).
 
 Lo que funciona hoy:
 
+- **Interfaz Chainlit** (`ui/app.py`): chat con bienvenida, botones de acción rápida ("Analizar activo", "Revisar cartera", "Aprender concepto", "Cargar contexto"), streaming de respuestas desde el agente, subida de archivos Excel/CSV para cartera, y campo de contexto para noticias o datos propios.
 - **Agente cíclico LangGraph** (`agente/`): máquina de estados con 7 nodos — router, ask_missing, retrieve, tool_executor, generate, evidence_gate y respond.
 - **Enrutamiento por intención**: el agente detecta si tu pregunta es educativa, sobre tu cartera, un activo, una alerta, una hipótesis, una comparación o contexto propio. Clasificación por palabras clave, sin usar tokens del LLM. Con fallback opcional al LLM para casos de baja confianza.
 - **Integración LLM** (`agente/nodes.py`): el nodo `generate` ahora llama al LLM configurado (OpenCode Go, endpoint OpenAI-compatible) para generar respuestas y escenarios.
+- **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Cada escenario incluye tesis, confirmación necesaria, nivel de invalidación, riesgo máximo estimado, objetivo e impacto en cartera. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
+- **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU., con nombres de empresa y soporte para tickers alternativos (ej: METC → META).
 - **Seguimiento de datos faltantes**: si el agente necesita un ticker, timeframe o precio objetivo y vos no lo diste, te pregunta antes de ejecutar herramientas.
 - **Orquestación de herramientas**: según la intención, el agente llama a las herramientas MCP que corresponden — cotizaciones, indicadores, cartera, alertas, hipótesis o comparación.
-- **Puerta de evidencia** (`evidence_gate`): toda respuesta generada pasa por un validador que busca citas del estilo `[source: archivo.pdf, page 3]`. Si no hay evidencia ni disclaimer, se reintenta (máximo 2 veces). Los intents de análisis de activos y cartera pasan la puerta sin requerir citas de PDFs.
-- **Persistencia de conversaciones**: cada hilo de chat se guarda en SQLite (`checkpoints`), así podés retomar una conversación exactamente donde la dejaste.
-- **Endpoint `/chat`**: FastAPI expone `POST /chat` que recibe `{message, thread_id}` y devuelve la respuesta del agente con la intención detectada, si pasó la puerta de evidencia y cuántos reintentos usó.
-- **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Cada escenario incluye tesis, confirmación necesaria, nivel de invalidación, riesgo máximo estimado, objetivo e impacto en cartera. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
-- **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU., con nombres de empresa y soporte para tickers alternativos (ej: METC → META). Los tickers fuera del universo muestran un mensaje útil con las opciones disponibles.
-- **Servidor MCP interno** (`adaptadores_mcp/mcp_server.py`): 10 herramientas financieras registradas con esquemas JSON para descubrimiento automático.
-- **Cotizaciones** (`get_quote`): precio actual de cualquier ticker de EE.UU., con caché en SQLite para no saturar yfinance.
-- **Indicadores técnicos** (`calculate_indicators`): EMA 20/50/200, RSI 14, MACD, ATR y volumen, con marcos temporales 1d/1wk/1mo.
-- **Cartera** (`get_portfolio`, `calculate_portfolio_allocation`, `analyze_concentration`): consulta de posiciones, asignación por activo/clase/moneda y detección de concentración.
-- **Alertas** (`create_alert`): crear alertas de precio con condición (> o <) y precio objetivo. Persistidas en SQLite.
-- **Hipótesis** (`create_thesis`, `close_thesis`, `list_theses`): registrar, cerrar y comparar predicciones (bullish/bearish/neutral) contra el resultado real.
-- **Comparación** (`compare_instruments`): análisis lado a lado de dos instrumentos con datos de mercado.
-- **Subir portfolio** (`POST /portfolio/upload`): aceptás un Excel de Bullmarket o CSV y el sistema parsea las operaciones, valida las columnas esperadas, y las guarda con precisión Decimal en SQLite.
-- **Parser de Bullmarket** (`portfolio/parser.py`): mapea las 10 columnas del formato estándar de Bullmarket al esquema de `operaciones`. Soporta 12 tipos de operación.
-- **Clasificador de activos**: cataloga 60+ especies entre CEDEARs, acciones argentinas, bonos soberanos/provinciales y FCIs.
-- **Validación Pydantic** en todas las herramientas: los inputs se validan antes de ejecutar.
-- **RBAC demo**: todas las herramientas requieren `user_id="demo"`.
-- **220 tests** (39 nuevos en Phase 6a) cubriendo el universo CEDEAR, generación de escenarios, detección de tendencias, momentum, y todos los flujos previos intactos.
+- **Puerta de evidencia** (`evidence_gate`): los intents de análisis de activos y cartera pasan la puerta sin requerir citas de PDFs, mientras que las consultas educativas siguen requiriendo validación.
+- **Persistencia de conversaciones**: cada hilo de chat se guarda en SQLite (`checkpoints`).
+- **Endpoint `/chat`**: FastAPI expone `POST /chat`.
+- **Servidor MCP interno** (`adaptadores_mcp/mcp_server.py`): 10 herramientas financieras registradas.
+- **Cotizaciones, indicadores, cartera, alertas, hipótesis, comparación**: herramientas MCP completas.
+- **Subir portfolio** (`POST /portfolio/upload`): aceptás un Excel de Bullmarket o CSV.
+- **Parser de Bullmarket**, **clasificador de activos**, **validación Pydantic**, **RBAC demo**.
+- **220 tests** (39 nuevos en Phase 6) cubriendo el universo CEDEAR, generación de escenarios, detección de tendencias, momentum, y todos los flujos previos intactos.
 - **FastAPI** con `/health`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
 ---
@@ -127,7 +120,7 @@ invertranca-ai/
 | PR 4 | Portfolio Analysis | ✅ Completado — upload de Excel, parser Bullmarket, asignación y concentración |
 | PR 5 | Cyclic Agent | ✅ Completado — LangGraph router, 7 intenciones, follow-ups, evidence gate, `/chat` |
 | PR 6a | LLM + Scenarios | ✅ Completado — CEDEAR whitelist, escenarios técnicos, integración LLM OpenCode Go |
-| PR 6b | Chainlit UI + Docker | ⬜ Pendiente — interfaz Chainlit, docker-compose UI service |
+| PR 6b | Chainlit UI + Docker | ✅ Completado — interfaz Chainlit, docker-compose UI service |
 | PR 7 | Observability | ⬜ Pendiente — LangSmith, métricas |
 | PR 8 | Deployment | ⬜ Pendiente — Docker, K8s, docs |
 
