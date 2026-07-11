@@ -3,6 +3,8 @@
 Phase 1 delivers the /health endpoint and database bootstrap.
 Phase 4 adds the portfolio upload endpoint.
 Phase 5 adds the /chat agent endpoint.
+Phase 7 adds LangSmith tracing, audit logging, /metrics, and
+enriched /health checks (SQLite + ChromaDB reachability).
 """
 
 import logging
@@ -52,10 +54,20 @@ def _get_agent():
 async def lifespan(application: FastAPI):
     """Startup / shutdown lifecycle.
 
-    On startup: initialize the SQLite database.
+    On startup: initialise SQLite database and configure LangSmith tracing.
     """
     logger.info("Starting InverTranca AI …")
     init_db()
+
+    # Phase 7: set up LangSmith tracing (no-op when key is absent)
+    try:
+        from observabilidad import setup_langsmith
+
+        ls_enabled = setup_langsmith()
+        logger.info("LangSmith tracing: %s", "enabled" if ls_enabled else "disabled")
+    except Exception as exc:
+        logger.warning("LangSmith setup skipped: %s", exc)
+
     yield
     logger.info("Shutting down InverTranca AI …")
 
@@ -67,14 +79,75 @@ app = FastAPI(
 )
 
 
+# ── /health (Phase 1 + 7) ──────────────────────────────────────────────────
+
+
 @app.get("/health")
 def health() -> JSONResponse:
     """Probe endpoint for Docker Compose and K8s health checks.
 
-    Phase 1 returns a simple ok.
-    Later phases will also verify SQLite and ChromaDB reachability.
+    Phase 7 extends the simple ok response with SQLite and ChromaDB
+    reachability checks.  Any failing component degrades the status
+    to ``"degraded"`` and lists the failing checks.
     """
-    return JSONResponse(content={"status": "ok"})
+    checks: dict[str, str] = {}
+    all_ok = True
+
+    # ── SQLite reachability ─────────────────────────────────────────────
+    try:
+        with get_connection() as conn:
+            conn.execute("SELECT 1")
+        checks["sqlite"] = "ok"
+    except Exception as exc:
+        checks["sqlite"] = f"error: {exc}"
+        all_ok = False
+
+    # ── ChromaDB reachability ───────────────────────────────────────────
+    try:
+        import chromadb
+        from config.settings import settings
+
+        client = chromadb.HttpClient(
+            host=settings.CHROMA_HOST,
+            port=settings.CHROMA_PORT,
+        )
+        client.heartbeat()
+        checks["chromadb"] = "ok"
+    except Exception as exc:
+        checks["chromadb"] = f"error: {exc}"
+        all_ok = False
+
+    # ── LangSmith connectivity (best-effort) ────────────────────────────
+    try:
+        from observabilidad import is_langsmith_enabled
+
+        if is_langsmith_enabled():
+            checks["langsmith"] = "configured"
+        else:
+            checks["langsmith"] = "disabled"
+    except Exception:
+        checks["langsmith"] = "unknown"
+
+    status = "ok" if all_ok else "degraded"
+    return JSONResponse(content={"status": status, "checks": checks})
+
+
+# ── /metrics (Phase 7) ──────────────────────────────────────────────────────
+
+
+@app.get("/metrics")
+def metrics_endpoint() -> JSONResponse:
+    """Return a snapshot of in-memory observability metrics.
+
+    Counters include total requests, average response time, intent
+    distribution, evidence gate failures, and tool call errors.
+    """
+    from observabilidad import metrics_snapshot
+
+    return JSONResponse(content={"status": "ok", "data": metrics_snapshot()})
+
+
+# ── /portfolio/upload ───────────────────────────────────────────────────────
 
 
 @app.post("/portfolio/upload")
@@ -179,7 +252,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
     )
 
 
-# ── /chat agent endpoint (Phase 5) ───────────────────────────────────────
+# ── /chat agent endpoint (Phase 5 + 7) ─────────────────────────────────────
 
 
 @app.post("/chat")
@@ -188,18 +261,33 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
 
     Returns the final AI response with intent and evidence metadata.
     Conversations are isolated by ``thread_id``.
+
+    Phase 7 adds LangSmith trace enrichment, audit logging, and metrics
+    recording for every invocation.
     """
     from agente import fresh_state, save_checkpoint
+    from observabilidad import (
+        enrich_trace_metadata,
+        log_audit_event,
+        record_request,
+        traced_graph_invoke,
+    )
+
+    message = payload.message
+    thread_id = payload.thread_id
+    error_str: str | None = None
+    intent: str | None = None
+    evidence_passed: bool | None = None
+    answer = ""
+    trace_info: dict[str, Any] = {}
 
     try:
         graph = _get_agent()
-        state = fresh_state(payload.message)
-        state["messages"] = [HumanMessage(content=payload.message)]
+        state = fresh_state(message)
+        state["messages"] = [HumanMessage(content=message)]
 
-        result = graph.invoke(
-            state,
-            config={"configurable": {"thread_id": payload.thread_id}},
-        )
+        # Phase 7: use the traced wrapper (records timing)
+        result, trace_info = traced_graph_invoke(graph, state, thread_id=thread_id)
 
         # Extract the last AI message
         ai_messages = [
@@ -207,28 +295,76 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
             if hasattr(m, "type") and m.type == "ai"
         ]
         answer = ai_messages[-1].content if ai_messages else "No pude generar una respuesta."
+        intent = result.get("intent") or trace_info.get("intent")
+        evidence_passed = result.get("evidence_passed", False)
 
         # Persist lightweight checkpoint
-        save_checkpoint(payload.thread_id, result)
-
-        return JSONResponse(
-            content={
-                "ok": True,
-                "data": {
-                    "answer": answer,
-                    "intent": result.get("intent"),
-                    "evidence_passed": result.get("evidence_passed", False),
-                    "retry_count": result.get("retry_count", 0),
-                    "thread_id": payload.thread_id,
-                },
-                "error": None,
-            },
-            status_code=200,
-        )
+        save_checkpoint(thread_id, result)
 
     except Exception as exc:
         logger.exception("/chat — unhandled error")
-        return JSONResponse(
-            content={"ok": False, "data": None, "error": str(exc)},
-            status_code=500,
-        )
+        error_str = str(exc)
+        answer = f"❌ Error interno: {error_str}"
+
+    # ── Phase 7: extract audit data from result ──────────────────────────
+    tool_results = result.get("tool_results", []) if result else []
+    tools_called_names: list[str] = [
+        tr.get("meta", {}).get("tool", "unknown")
+        for tr in tool_results
+        if isinstance(tr, dict) and tr.get("meta", {}).get("tool")
+    ] or [intent or "unknown"]
+
+    # Determine evidence status for audit
+    ev_status = "not_applicable"
+    if intent in ("educativa", "comparacion"):
+        ev_status = "passed" if evidence_passed else "failed"
+
+    # Count tool errors for metrics
+    tool_errors = sum(1 for tr in tool_results if isinstance(tr, dict) and not tr.get("ok"))
+
+    # ── Phase 7: enrich LangSmith trace ──────────────────────────────────
+    enrich_trace_metadata(
+        thread_id=thread_id,
+        intent=intent,
+        tools_called=tools_called_names,
+        response_time_ms=trace_info.get("response_time_ms", 0),
+        token_estimate=trace_info.get("token_estimate", 0),
+        run_id=result.get("run_id", "") if result else "",
+        error=error_str,
+    )
+
+    # ── Phase 7: write audit log ─────────────────────────────────────────
+    log_audit_event(
+        thread_id=thread_id,
+        intent=intent,
+        nodes_visited=["router", "retrieve", "tool_executor", "generate", "evidence_gate", "respond"],
+        tools_called=tools_called_names,
+        input_summary=message,
+        output_summary=answer,
+        evidence_status=ev_status,
+        error_if_any=error_str,
+        run_id=result.get("run_id", "") if result else "",
+    )
+
+    # ── Phase 7: record metrics ──────────────────────────────────────────
+    record_request(
+        intent=intent,
+        response_time_ms=trace_info.get("response_time_ms", 0),
+        evidence_passed=evidence_passed if intent in ("educativa", "comparacion") else None,
+        tool_errors=tool_errors,
+    )
+
+    return JSONResponse(
+        content={
+            "ok": True,
+            "data": {
+                "answer": answer,
+                "intent": intent,
+                "evidence_passed": evidence_passed if evidence_passed is not None else False,
+                "retry_count": result.get("retry_count", 0) if result else 0,
+                "thread_id": thread_id,
+            },
+            "error": None,
+        },
+        status_code=200,
+    )

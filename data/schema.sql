@@ -72,3 +72,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
     timestamp     TEXT,
     snapshot_keys TEXT
 );
+
+-- Phase 7: observability metrics
+CREATE TABLE IF NOT EXISTS metrics (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    metric_name       TEXT    UNIQUE NOT NULL,
+    metric_value      REAL    NOT NULL DEFAULT 0,
+    metric_labels     TEXT,           -- JSON object with extra dimensions
+    last_updated      TEXT    NOT NULL DEFAULT (datetime('now'))
+);

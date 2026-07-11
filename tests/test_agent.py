@@ -482,9 +482,12 @@ class TestChatEndpoint:
         return TestClient(app)
 
     def test_health_still_works(self, client):
+        """Phase 7: /health returns 200 with status ok or degraded depending
+        on whether ChromaDB is reachable in the test environment."""
         resp = client.get("/health")
         assert resp.status_code == 200
-        assert resp.json()["status"] == "ok"
+        assert resp.json()["status"] in ("ok", "degraded")
+        assert "checks" in resp.json()
 
     def test_chat_returns_answer(self, client, temp_db):
         resp = client.post("/chat", json={"message": "¿Qué es una caución?", "thread_id": "api-test-1"})
