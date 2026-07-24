@@ -17,7 +17,7 @@ import pytest
 
 # ── Import after path setup ────────────────────────────────────────────────
 from adaptadores_mcp.mcp_server import call_tool, list_tools
-from adaptadores_mcp.tools.alerts import create_alert
+from adaptadores_mcp.tools.alerts import create_alert, evaluate_alerts
 from adaptadores_mcp.tools.comparison import compare_instruments
 from adaptadores_mcp.tools.portfolio import (
     analyze_concentration,
@@ -88,13 +88,53 @@ def seed_operaciones(temp_db):
     return temp_db
 
 
+@pytest.fixture
+def seed_net_positions(temp_db):
+    """Insert signed operations to validate net-position calculation.
+
+    Mirrors real Bullmarket sign convention: buys have negative ``monto``,
+    sells have positive ``monto``."""
+    import sqlite3
+
+    conn = sqlite3.connect(temp_db)
+    conn.execute("INSERT INTO brokers (id, name) VALUES (1, 'Bullmarket')")
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    rows = [
+        # full buy/sell round-trip on META at the same price → net position should be 0
+        (1, now, "COMPRA NORMAL", "C-001", "META", 10, 500, -5000, "USD"),
+        (1, now, "VENTA", "V-001", "META", 10, 500, 5000, "USD"),
+        # partial sell on SPY → net position remains negative
+        (1, now, "COMPRA NORMAL", "C-002", "SPY", 5, 450, -2250, "USD"),
+        (1, now, "VENTA", "V-002", "SPY", 2, 460, 920, "USD"),
+        # VARIAS and cash rows must be ignored in position calculation
+        (1, now, "COMPRA CAUCION CONTADO", "CC-001", "VARIAS", 100, 3500, -350000, "ARS"),
+        (1, now, "RECIBO DE COBRO", "RC-001", None, 0, 0, 600000, "ARS"),
+        # known bond + equity
+        (1, now, "COMPRA NORMAL", "C-003", "GD41", 1, 100000, -100000, "ARS"),
+        (1, now, "COMPRA NORMAL", "C-004", "YPFD", 100, 2000, -200000, "ARS"),
+    ]
+    conn.executemany(
+        "INSERT INTO operaciones (broker_id, fecha_liquidacion, comprobante_tipo, numero_comprobante, ticker, cantidad, precio, monto, moneda) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    conn.execute(
+        "INSERT INTO instrumentos (ticker, nombre, asset_class) VALUES ('META', 'Meta Platforms', 'equity')"
+    )
+    conn.execute(
+        "INSERT INTO instrumentos (ticker, nombre, asset_class) VALUES ('SPY', 'S&P 500 ETF', 'equity')"
+    )
+    conn.commit()
+    conn.close()
+    return temp_db
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Tool Registry
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestToolRegistry:
-    def test_lists_all_ten_tools(self):
+    def test_lists_all_eleven_tools(self):
         tools = list_tools()
         names = {t["name"] for t in tools}
         required = {
@@ -104,13 +144,14 @@ class TestToolRegistry:
             "calculate_portfolio_allocation",
             "analyze_concentration",
             "create_alert",
+            "evaluate_alerts",
             "create_thesis",
             "close_thesis",
             "list_theses",
             "compare_instruments",
         }
         assert required.issubset(names), f"Missing tools: {required - names}"
-        assert len(names) == 10, f"Expected 10 tools, got {len(names)}"
+        assert len(names) == 11, f"Expected 11 tools, got {len(names)}"
 
     def test_portfolio_tools_present(self):
         tools = list_tools()
@@ -120,6 +161,7 @@ class TestToolRegistry:
             "calculate_portfolio_allocation",
             "analyze_concentration",
             "create_alert",
+            "evaluate_alerts",
             "create_thesis",
             "compare_instruments",
         }
@@ -139,8 +181,9 @@ class TestRBAC:
             ("calculate_portfolio_allocation", {"user_id": "hacker"}),
             ("analyze_concentration", {"user_id": "hacker"}),
             ("create_alert", {"ticker": "SPY", "condition": ">", "target_price": 500, "user_id": "hacker"}),
+            ("evaluate_alerts", {"user_id": "hacker"}),
             ("create_thesis", {"ticker": "META", "prediction": "bullish", "target_price": 500, "rationale": "test", "user_id": "hacker"}),
-            ("compare_instruments", {"instrument_a": "GGAL", "instrument_b": "BBAR", "user_id": "hacker"}),
+            ("compare_instruments", {"ticker_a": "GGAL", "ticker_b": "BBAR", "user_id": "hacker"}),
         ],
     )
     def test_rbac_rejects_unauthorized_for_portfolio_tools(self, tool, args, temp_db):
@@ -220,6 +263,64 @@ class TestPortfolio:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Net-position calculation
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestNetPositions:
+    """Buy and sell flows must cancel out; VARIAS and cash rows are ignored."""
+
+    def test_net_buy_and_sell_cancel_out(self, seed_net_positions):
+        r = calculate_portfolio_allocation(user_id="demo")
+        assert r["ok"] is True
+        # META is no longer in the net snapshot because its position is closed.
+        assert "META" not in r["data"]["net_positions"]
+        assert "META" not in r["data"]["by_ticker"]
+
+    def test_partial_sell_keeps_net_position(self, seed_net_positions):
+        r = calculate_portfolio_allocation(user_id="demo")
+        assert r["ok"] is True
+        # SPY: -2250 + 920 = -1330
+        assert r["data"]["net_positions"]["SPY"] == -1330
+        assert r["data"]["by_ticker"]["SPY"] == pytest.approx(1330 / r["data"]["total"] * 100, 0.01)
+
+    def test_varias_is_ignored(self, seed_net_positions):
+        r = calculate_portfolio_allocation(user_id="demo")
+        assert r["ok"] is True
+        assert "VARIAS" not in r["data"]["net_positions"]
+        assert "VARIAS" not in r["data"]["by_ticker"]
+
+    def test_cash_row_is_ignored(self, seed_net_positions):
+        r = calculate_portfolio_allocation(user_id="demo")
+        assert r["ok"] is True
+        # RECIBO DE COBRO has no ticker, so it would not contribute anyway;
+        # verify the total is not inflated by the $600k cash row or the $350k VARIAS row.
+        assert r["data"]["total"] == pytest.approx(100000 + 200000 + 1330, 0.01)
+
+    def test_total_is_not_sum_of_absolutes(self, seed_net_positions):
+        r = calculate_portfolio_allocation(user_id="demo")
+        assert r["ok"] is True
+        # Sum of absolute historical montos would be much larger; net total is smaller.
+        historical_abs = 5000 + 5200 + 2250 + 920 + 350000 + 600000 + 100000 + 200000
+        assert r["data"]["total"] < historical_abs
+
+    def test_concentration_uses_net_positions(self, seed_net_positions):
+        r = analyze_concentration(user_id="demo")
+        assert r["ok"] is True
+        assert r["data"]["top_5"][0]["ticker"] == "YPFD"
+        # META has net 0, so it should not appear in the ranked list
+        assert all(item["ticker"] != "META" for item in r["data"]["top_5"])
+
+    def test_get_portfolio_exposes_net_positions(self, seed_net_positions):
+        r = get_portfolio(user_id="demo")
+        assert r["ok"] is True
+        assert "net_positions" in r["data"]
+        assert r["data"]["net_positions"].get("SPY") == -1330
+        assert "META" not in r["data"]["net_positions"]
+        assert "VARIAS" not in r["data"]["net_positions"]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Alerts
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -252,6 +353,60 @@ class TestAlerts:
         assert row["condition"] == ">"
         assert float(row["target"]) == 500.0
         assert row["status"] == "active"
+
+    def test_evaluate_alerts_empty_returns_message(self, temp_db):
+        from adaptadores_mcp.tools.alerts import evaluate_alerts
+
+        r = evaluate_alerts(user_id="demo")
+        assert r["ok"] is True
+        assert r["data"]["evaluated"] == 0
+        assert "alertas activas" in r["data"]["message"].lower()
+
+    def test_evaluate_alerts_triggers_when_price_above_target(self, temp_db):
+        """When current price > target with '>' condition, alert triggers."""
+        create_alert("SPY", ">", 500.0, user_id="demo")
+
+        from adaptadores_mcp.tools.alerts import evaluate_alerts
+
+        with patch("adaptadores_mcp.tools.quotes.get_quote") as mock_quote:
+            mock_quote.return_value = {
+                "ok": True, "data": {"price": 505.0, "currency": "USD"}, "error": None, "meta": {},
+            }
+            r = evaluate_alerts(user_id="demo")
+            assert r["ok"] is True
+            assert r["data"]["evaluated"] == 1
+            assert len(r["data"]["triggered"]) == 1
+            assert r["data"]["triggered"][0]["status"] == "triggered"
+            assert r["data"]["triggered"][0]["current_price"] == 505.0
+
+    def test_evaluate_alerts_does_not_trigger_below_target(self, temp_db):
+        """When current price < target with '>' condition, alert stays active."""
+        create_alert("SPY", ">", 500.0, user_id="demo")
+
+        from adaptadores_mcp.tools.alerts import evaluate_alerts
+
+        with patch("adaptadores_mcp.tools.quotes.get_quote") as mock_quote:
+            mock_quote.return_value = {
+                "ok": True, "data": {"price": 495.0, "currency": "USD"}, "error": None, "meta": {},
+            }
+            r = evaluate_alerts(user_id="demo")
+            assert r["ok"] is True
+            assert r["data"]["evaluated"] == 1
+            assert len(r["data"]["triggered"]) == 0
+            assert len(r["data"]["active"]) == 1
+
+    def test_evaluate_alerts_works_via_call_tool(self, temp_db):
+        """Verify evaluate_alerts is reachable through call_tool dispatch."""
+        create_alert("SPY", ">", 500.0, user_id="demo")
+
+        with patch("adaptadores_mcp.tools.quotes.get_quote") as mock_quote:
+            mock_quote.return_value = {
+                "ok": True, "data": {"price": 505.0, "currency": "USD"}, "error": None, "meta": {},
+            }
+            r = call_tool("evaluate_alerts", {"user_id": "demo"})
+            assert r["ok"] is True
+            assert r["data"]["evaluated"] == 1
+            assert len(r["data"]["triggered"]) == 1
 
 
 # ═══════════════════════════════════════════════════════════════════════════

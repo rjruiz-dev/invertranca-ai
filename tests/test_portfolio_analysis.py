@@ -358,6 +358,40 @@ class TestIntegrationWithPortfolioTools:
         # With the sample data, we should have some concentration flags at 5% threshold
         assert isinstance(result["data"]["concentration_warning"], bool)
 
+    def test_upload_is_idempotent_for_user(self, temp_db, monkeypatch):
+        """Re-uploading the same file for the same user must replace prior rows."""
+        rows = parse_csv(SAMPLE_CSV)
+        conn = sqlite3.connect(temp_db)
+        conn.execute("INSERT INTO brokers (id, name) VALUES (1, 'Bullmarket')")
+        tickers = {r.ticker for r in rows if r.ticker}
+        for t in tickers:
+            conn.execute(
+                "INSERT OR IGNORE INTO instrumentos (ticker, nombre, asset_class) VALUES (?, ?, ?)",
+                (t, t, classify_asset(t)),
+            )
+        conn.commit()
+
+        # First upload
+        insert_operaciones(conn, rows, user_id="demo")
+        conn.commit()
+
+        from config.settings import settings as _settings
+
+        monkeypatch.setattr(_settings, "SQLITE_PATH", temp_db)
+
+        first = calculate_portfolio_allocation(user_id="demo")
+        assert first["ok"] is True
+        assert first["data"]["total"] > 0
+
+        # Second upload with the same user_id must replace, not duplicate
+        insert_operaciones(conn, rows, user_id="demo")
+        conn.commit()
+        conn.close()
+
+        second = calculate_portfolio_allocation(user_id="demo")
+        assert second["ok"] is True
+        assert second["data"]["total"] == pytest.approx(first["data"]["total"], 0.01)
+
     @pytest.mark.skipif(not REAL_XLSX.exists(), reason="Real Excel not available")
     def test_full_e2e_real_excel(self, temp_db, monkeypatch):
         """End-to-end: parse real 269-op Bullmarket Excel, insert, run allocation + concentration."""

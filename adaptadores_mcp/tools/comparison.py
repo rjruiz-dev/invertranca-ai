@@ -11,15 +11,15 @@ from adaptadores_mcp.security import sanitise_ticker, validate_user_id
 logger = logging.getLogger(__name__)
 
 
-def compare_instruments(instrument_a: str, instrument_b: str, user_id: str) -> dict:
+def compare_instruments(ticker_a: str, ticker_b: str, user_id: str) -> dict:
     """Return a structured side-by-side comparison of two tickers.
 
     Uses yfinance to fetch: price, currency, market cap, sector, PE ratio,
     and 52-week range for both instruments.
     """
     try:
-        a = sanitise_ticker(instrument_a)
-        b = sanitise_ticker(instrument_b)
+        a = sanitise_ticker(ticker_a)
+        b = sanitise_ticker(ticker_b)
         validate_user_id(user_id)
     except (ValueError, PermissionError) as exc:
         return {"ok": False, "data": None, "error": str(exc), "meta": {}}
@@ -49,5 +49,5 @@ def compare_instruments(instrument_a: str, instrument_b: str, user_id: str) -> d
 
         return {"ok": True, "data": comparison, "error": None, "meta": {"source": "yfinance"}}
     except Exception as exc:
-        logger.exception("compare_instruments failed for %s vs %s", instrument_a, instrument_b)
+        logger.exception("compare_instruments failed for %s vs %s", ticker_a, ticker_b)
         return {"ok": False, "data": None, "error": str(exc), "meta": {}}

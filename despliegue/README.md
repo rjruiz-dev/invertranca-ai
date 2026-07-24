@@ -33,6 +33,7 @@ curl http://localhost:8000/health
 | `api`      | 8000  | FastAPI backend: agent, tools, RAG, health checks |
 | `ui`       | 8501  | Chainlit chat interface |
 | `chromadb` | 8002  | Vector database for PDF search |
+| `phoenix`  | 6006  | Arize Phoenix UI (in-process in the `api` container when `PHOENIX_ENABLED=true`) |
 
 ### Useful commands
 
@@ -93,22 +94,27 @@ cp secret.example.yaml secret.yaml
 # 4. Apply the secret
 kubectl apply -f secret.yaml
 
-# 5. Deploy ChromaDB
+# 5. Create the PersistentVolumeClaims
+kubectl apply -f pvc-data.yaml
+kubectl apply -f pvc-storage.yaml
+kubectl apply -f pvc-chroma.yaml
+
+# 6. Deploy ChromaDB
 kubectl apply -f chromadb-deployment.yaml
 kubectl apply -f chromadb-service.yaml
 
-# 6. Wait for ChromaDB to be ready
+# 7. Wait for ChromaDB to be ready
 kubectl -n invertranca-ai wait --for=condition=ready pod -l app=invertranca-chromadb --timeout=60s
 
-# 7. Deploy the API
+# 8. Deploy the API
 kubectl apply -f api-deployment.yaml
 kubectl apply -f api-service.yaml
 
-# 8. Deploy the UI
+# 9. Deploy the UI
 kubectl apply -f ui-deployment.yaml
 kubectl apply -f ui-service.yaml
 
-# 9. Check all pods
+# 10. Check all pods
 kubectl -n invertranca-ai get pods
 ```
 
@@ -128,31 +134,17 @@ kubectl -n invertranca-ai port-forward svc/invertranca-api 8000:8000
 
 ### Persistent volumes
 
-The deployment manifests reference three PersistentVolumeClaims that you must
-create before deploying:
+The deployment manifests reference three PersistentVolumeClaims that must exist
+before the API and ChromaDB pods start. The manifests are provided in
+`pvcs.yaml` and are applied as part of step 5 above:
 
-- `invertranca-data-pvc` — SQLite database and PDFs
-- `invertranca-storage-pvc` — audit logs and uploaded files
-- `invertranca-chroma-pvc` — ChromaDB vector data
+- `invertranca-data-pvc` (5Gi) — SQLite database and PDFs
+- `invertranca-storage-pvc` (5Gi) — audit logs and uploaded files
+- `invertranca-chroma-pvc` (10Gi) — ChromaDB vector data
 
-For a local Kind cluster, create these with a local-path provisioner. For Docker
-Desktop Kubernetes, hostPath volumes work out of the box.
-
-Example PVC for development:
-
-```yaml
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: invertranca-data-pvc
-  namespace: invertranca-ai
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 5Gi
-```
+For a local Kind cluster, ensure a default storage class is available (for
+example, the Rancher local-path provisioner). For Docker Desktop Kubernetes, the
+built-in hostPath provisioner satisfies the claims automatically.
 
 ---
 
@@ -166,6 +158,8 @@ All variables are documented in `.env.example`. The critical ones for deployment
 | `GEMINI_API_KEY` | Yes* | Gemini API key for embeddings |
 | `HF_TOKEN` | No | HuggingFace token (embedding fallback) |
 | `LANGSMITH_API_KEY` | No | LangSmith API key for traces |
+| `PHOENIX_ENABLED` | No | `true` to start the Arize Phoenix collector/UI inside the API container |
+| `PHOENIX_PORT` | No | Port for the Phoenix UI; default `6006` |
 
 \* Required unless you set `HF_TOKEN` and the system uses HuggingFace embeddings.
 
@@ -184,8 +178,8 @@ Check which component failed:
 ```bash
 curl http://localhost:8000/health | python3 -m json.tool
 ```
-The `checks` object tells you whether `sqlite`, `chromadb`, or `langsmith` is
-the problem.
+The `checks` object tells you whether `sqlite`, `chromadb`, `langsmith`, or
+`arize` is the problem.
 
 ### "No module named X" on container start
 
@@ -196,9 +190,23 @@ docker compose build --no-cache api
 
 ### Port conflicts
 
-If ports 8000/8501/8002 are in use, set alternatives in `.env`:
+If ports 8000/8501/8002/6006 are in use, set alternatives in `.env`:
 ```bash
 API_PORT=9000
 CHAINLIT_PORT=9501
 CHROMA_PORT=9002
+PHOENIX_PORT=6007
+```
+
+---
+
+## Serverless deployment (Google Cloud Run)
+
+For a fully serverless option, see [`serverless/cloud-run/`](serverless/cloud-run/).
+It includes manifests to deploy the API and UI on Google Cloud Run, using an
+externally hosted ChromaDB instance.
+
+```bash
+cd despliegue/serverless/cloud-run
+# Follow the README.md for build, secret, and deploy steps.
 ```

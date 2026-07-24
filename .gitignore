@@ -14,8 +14,15 @@ venv/
 
 # ── Data / Runtime ──────────────────────────────────────────────────
 data/invertranca.db
+data/invertranca.db-*
 data/chroma_db/
+data/pdfs/
+data/raw/
+data/tools/
+data/uploads/
+data/extras/
 storage/
+.coverage
 
 # ── IDE ─────────────────────────────────────────────────────────────
 .vscode/
@@ -24,4 +31,10 @@ storage/
 # ── OS ───────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+*.Zone.Identifier
+
+# ── Audit / Logs ───────────────────────────────────────────────────
 data/audit/
+
+# ── Personal learning notes (do not commit) ──────────────────────────
+docs/guia-personal.md

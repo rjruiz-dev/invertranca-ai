@@ -146,9 +146,9 @@ def traced_graph_invoke(
 
     elapsed_ms = (time.monotonic() - t0) * 1000
     trace_info = _build_trace_info(thread_id, state, elapsed_ms, error)
-    # Re-read intent from result (post-graph) because state may have been
-    # updated during the run.
+    # Re-read post-graph values because state may have been updated during the run.
     trace_info["intent"] = result.get("intent") or state.get("intent")
+    trace_info["token_estimate"] = result.get("token_usage", state.get("token_usage", 0))
     return (result, trace_info)
 
 
@@ -174,7 +174,7 @@ def _build_trace_info(
         "intent": state.get("intent"),
         "tools_called": tools_called or [state.get("intent", "unknown")],
         "response_time_ms": round(response_time_ms, 2),
-        "token_estimate": 0,  # LLM token usage not yet captured per-run
+        "token_estimate": state.get("token_usage", 0),
         "run_id": state.get("run_id", ""),
         "error": error,
     }

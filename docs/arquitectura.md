@@ -17,10 +17,10 @@ flowchart LR
     App --> Excel[Excel de operaciones Bullmarket]
     App --> Market[yfinance]
     App --> LLM[Gemini / HuggingFace]
-    App --> Observability[LangSmith]
+    App --> Observability[LangSmith / Arize]
 ```
 
-**En palabras simples:** el usuario habla con el asistente. El asistente consulta los PDFs del curso, datos de mercado, la cartera del usuario y un modelo de lenguaje. Todo queda registrado en LangSmith para poder auditarlo después.
+**En palabras simples:** el usuario habla con el asistente. El asistente consulta los PDFs del curso, datos de mercado, la cartera del usuario y un modelo de lenguaje. Todo queda registrado en LangSmith y, opcionalmente, en Arize Phoenix para poder auditarlo después.
 
 ---
 
@@ -39,6 +39,7 @@ flowchart TD
         Agent[LangGraph Agent]
         RAG[Retrieval + Ranking]
         MCP[MCP Server]
+        Metrics[Metrics / Observabilidad]
         Config[Config + Logging]
     end
 
@@ -52,6 +53,7 @@ flowchart TD
         Gemini[Gemini API]
         HuggingFace[HuggingFace]
         LangSmith[LangSmith]
+        Arize[Arize Phoenix]
     end
 
     UI --> API
@@ -64,6 +66,9 @@ flowchart TD
     Agent --> Gemini
     Agent --> HuggingFace
     Agent --> LangSmith
+    Agent --> Arize
+    API --> Metrics
+    Metrics --> SQLite
     API --> Config
 ```
 
@@ -78,7 +83,8 @@ flowchart TD
 - **SQLite:** base de datos relacional para cartera, alertas, hipótesis y auditoría.
 - **yfinance:** fuente de precios e indicadores para CEDEARs y activos de EE.UU.
 - **Gemini / HuggingFace:** modelos de lenguaje para generar respuestas.
-- **LangSmith:** trazas y métricas de cada ejecución.
+- **LangSmith / Arize Phoenix:** trazas y métricas de cada ejecución. Arize está deshabilitado por default (`PHOENIX_ENABLED=false`).
+- **Metrics / Observabilidad:** contadores de uso, latencia, tokens, costo y tasa de alucinación, servidos por `GET /metrics`.
 
 ---
 
@@ -96,6 +102,7 @@ sequenceDiagram
     participant Chroma as ChromaDB
     participant LLM as Gemini / HF
     participant LS as LangSmith
+    participant AZ as Arize Phoenix
 
     User->>UI: "¿Qué es una caución?"
     UI->>API: POST /chat
@@ -109,6 +116,7 @@ sequenceDiagram
     Agent->>LLM: generate answer + chunks + prompt
     LLM-->>Agent: respuesta con citas
     Agent->>LS: trace completo
+    Agent-->>AZ: spans (si PHOENIX_ENABLED=true)
     Agent-->>API: respuesta + fuentes
     API-->>UI: respuesta formateada
     UI-->>User: explicación + fragmentos del PDF
@@ -196,6 +204,8 @@ stateDiagram-v2
 - **EvidenceGate:** verifica que la respuesta tenga evidencia suficiente antes de entregarla.
 - **Fallback:** si no hay evidencia, el agente responde *"no tengo información suficiente"* en lugar de inventar.
 
+> **Nota sobre el bug de routing corregido:** la frase `"diferencia entre"` estaba en las palabras clave de la intención `educativa`, lo que generaba un empate con la intención `comparacion`. Se la quitó de `educativa` en `agente/nodes.py`; ahora el router clasifica correctamente las comparaciones y los 302 tests pasan.
+
 ---
 
 ## 6. Flujo de datos para análisis de un activo
@@ -234,7 +244,48 @@ sequenceDiagram
 
 ---
 
-## 7. Despliegue
+## 7. Observabilidad y métricas
+
+El sistema expone tres mecanismos de observabilidad complementarios:
+
+1. **LangSmith:** trazas completas de cada ejecución del grafo.
+2. **Arize Phoenix:** trazas y spans adicionales, con UI local en `http://localhost:6006`. Se habilita con `PHOENIX_ENABLED=true`; por default está apagado.
+3. **`GET /metrics`:** métricas operativas calculadas en memoria.
+
+Métricas disponibles:
+
+| Métrica | Fuente de datos |
+|---|---|
+| `total_requests` | Contador de invocaciones a `/chat` |
+| `avg_response_time_ms` | Tiempo de respuesta acumulado |
+| `p95_response_time_ms` | Percentil 95 de las latencias recientes |
+| `requests_by_intent` | Intención detectada por el router |
+| `evidence_gate_failures` | Rechazos del evidence gate |
+| `tool_call_errors` | Herramientas MCP que devolvieron error |
+| `hallucination_rate` | `evidence_gate_failures / total_requests` |
+| `total_tokens` | Tokens consumidos por el LLM |
+| `avg_tokens_per_request` | Promedio de tokens por consulta |
+| `total_cost` | Costo estimado acumulado |
+| `avg_cost_per_request` | Promedio de costo por consulta |
+
+**Flujo de los datos de tokens y costo:**
+
+1. `_call_llm` en `agente/nodes.py` recibe del proveedor el uso real de tokens.
+2. Ese valor se guarda en `AgentState` (`token_usage`) y se propaga a LangSmith.
+3. Al finalizar la ejecución, `record_request` en `observabilidad/metrics.py` incrementa `total_tokens` y calcula el costo con `LLM_COST_PER_1M_TOKENS` definido en `config/settings.py`.
+4. `GET /metrics` devuelve el snapshot actual.
+
+---
+
+## 8. Despliegue
+
+El proyecto soporta tres opciones de despliegue:
+
+- **Docker Compose** (local / dev): un único `docker compose up` levanta API, UI y ChromaDB.
+- **Kubernetes** (demo / educativo): manifiestos en `despliegue/kubernetes/` con PVCs para persistir SQLite, archivos subidos y ChromaDB.
+- **Google Cloud Run** (serverless): manifiestos en `despliegue/serverless/cloud-run/` para contenedores FastAPI y Chainlit, usando un ChromaDB hospedado externamente.
+
+### Docker Compose
 
 Cómo corre el sistema en un entorno local con Docker Desktop + WSL2.
 
@@ -256,11 +307,30 @@ flowchart LR
     API --> LangSmith[LangSmith]
 ```
 
-**En producción educativa** (entregable del curso), también se incluyen manifiestos básicos de Kubernetes en `despliegue/kubernetes/`.
+### Kubernetes
+
+Los manifiestos incluyen tres PersistentVolumeClaims en `despliegue/kubernetes/pvc-data.yaml`, `despliegue/kubernetes/pvc-storage.yaml` y `despliegue/kubernetes/pvc-chroma.yaml`:
+
+- `invertranca-data-pvc` (5Gi) — SQLite y PDFs.
+- `invertranca-storage-pvc` (5Gi) — audit logs y archivos subidos.
+- `invertranca-chroma-pvc` (10Gi) — datos vectoriales de ChromaDB.
+
+Ver `despliegue/README.md` para el orden de aplicación de namespace, configmap, secret, PVCs y deployments.
+
+### Cloud Run serverless
+
+Se eligió Google Cloud Run sobre AWS Lambda porque:
+
+- FastAPI y Chainlit corren naturalmente en contenedores.
+- Cloud Run soporta timeouts más largos (hasta 5 minutos en la configuración actual).
+- No requiere adaptadores ni reescribir handlers para el modelo serverless de Lambda.
+- Escalado automático a cero y costo por request.
+
+El detalle de build, secrets y deploy está en `despliegue/serverless/cloud-run/README.md`.
 
 ---
 
-## 8. Control de tokens y costos
+## 9. Control de tokens y costos
 
 Para que el uso de LLM no se vaya de las manos, el sistema aplica estas reglas:
 
@@ -271,11 +341,12 @@ Para que el uso de LLM no se vaya de las manos, el sistema aplica estas reglas:
 | Cartera | Se envían métricas agregadas, no las 269 filas del Excel. |
 | Contexto manual | Se limita a 2000 caracteres. |
 | Modelo | Gemini primario; HuggingFace fallback local. |
+| Costo | `LLM_COST_PER_1M_TOKENS` en `config/settings.py` estima el costo en `/metrics`. |
 | Límites | `MAX_TOKENS`, `MAX_HISTORY_MESSAGES`, `RERANK_TOP_K` en `config/settings.py`. |
 
 ---
 
-## 9. ¿Qué no hace el sistema?
+## 10. ¿Qué no hace el sistema?
 
 Algunas cosas que InverTranca AI **no** hace, por diseño:
 

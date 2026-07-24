@@ -1,7 +1,7 @@
-"""Centralized application settings using Pydantic Settings.
+"""Configuración centralizada de la aplicación usando Pydantic Settings.
 
-All token caps and service configuration live here.
-Environment variables are loaded from the .env file on startup.
+Todos los límites de tokens y la configuración de servicios viven acá.
+Las variables de entorno se cargan desde el archivo .env al arrancar.
 """
 
 from pathlib import Path
@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings, loaded from environment and .env file."""
+    """Configuración de la aplicación, cargada desde variables de entorno y archivo .env."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -18,14 +18,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ── Paths ──────────────────────────────────────────────────────────
+    # ── Rutas ───────────────────────────────────────────────────────────
     PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
     DATA_DIR: Path = PROJECT_ROOT / "data"
     CHROMA_DIR: Path = DATA_DIR / "chroma_db"
     SQLITE_PATH: str = str(DATA_DIR / "invertranca.db")
     STORAGE_DIR: Path = PROJECT_ROOT / "storage"
 
-    # ── Service ────────────────────────────────────────────────────────
+    # ── Servicio ────────────────────────────────────────────────────────
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
     CHAINLIT_PORT: int = 8001
@@ -36,16 +36,17 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-2.0-flash"
     GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
 
-    # ── HuggingFace (embedding fallback) ───────────────────────────────
+    # ── HuggingFace (embedding fallback) ─────────────────────────────────
     HF_TOKEN: str = ""
     HF_EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
 
-    # ── OpenCode Go (LLM primary — OpenAI-compatible) ──────────────────
+    # ── OpenCode Go (LLM primario — compatible con OpenAI) ───────────────
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://opencode.ai/zen/go/v1"
     LLM_MODEL: str = "opencode-go/deepseek-v4-pro"
     LLM_TEMPERATURE: float = 0.3
     LLM_MAX_TOKENS: int = 1024
+    LLM_COST_PER_1M_TOKENS: float = 0.0
 
     # ── LangSmith ──────────────────────────────────────────────────────
     LANGSMITH_API_KEY: str = ""
@@ -53,12 +54,16 @@ class Settings(BaseSettings):
     LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
     LANGCHAIN_TRACING_V2: bool = False
 
+    # ── Arize Phoenix ───────────────────────────────────────────────────
+    PHOENIX_ENABLED: bool = True
+    PHOENIX_PORT: int = 6006
+
     # ── ChromaDB ───────────────────────────────────────────────────────
     CHROMA_HOST: str = "localhost"
     CHROMA_PORT: int = 8002
     CHROMA_COLLECTION: str = "invertranca_course"
 
-    # ── Token Control ──────────────────────────────────────────────────
+    # ── Control de tokens ──────────────────────────────────────────────
     MAX_RESPONSE_TOKENS: int = 512
     MAX_HISTORY_MESSAGES: int = 6
     MAX_CHUNK_TOKENS: int = 512
@@ -76,11 +81,11 @@ class Settings(BaseSettings):
     # ── Portfolio ──────────────────────────────────────────────────────
     CONCENTRATION_THRESHOLD: float = 0.20
 
-    # ── Retry / Agent ──────────────────────────────────────────────────
+    # ── Reintentos / Agente ────────────────────────────────────────────
     MAX_RETRY_COUNT: int = 2
     INTENT_CONFIDENCE_THRESHOLD: float = 0.7
 
-    # ── Audit ──────────────────────────────────────────────────────────
+    # ── Auditoría ─────────────────────────────────────────────────────
     AUDIT_LOG_MAX_BYTES: int = 10_485_760  # 10 MiB
     AUDIT_LOG_BACKUP_COUNT: int = 5
 

@@ -19,6 +19,7 @@ services:
     container_name: invertranca-api
     ports:
       - "${API_PORT:-8000}:8000"
+      - "${PHOENIX_PORT:-6006}:6006"
     environment:
       - PYTHONUNBUFFERED=1
       - CHROMA_HOST=chromadb

@@ -105,7 +105,7 @@ _KNOWN_ASSETS: dict[str, str] = {
     "TX25": "bond", "TX28": "bond", "TXAR": "bond", "TZXD5": "bond",
     "MR39O": "bond", "MOLI": "bond", "RUCAO": "bond", "RUCDO": "bond",
     # ── FCI (mutual funds / money-market) ───────────────────────────────────
-    "ALRTAVA": "fci", "BMACTAA": "fci", "CRCJO": "fci",
+    "ALRTAVA": "fci", "BAINGLA": "fci", "BMACTAA": "fci", "CRCJO": "fci",
     # ── Special — composite non-instrument placeholder used by brokers ──────
     "VARIAS": "other",
 }
@@ -336,6 +336,7 @@ def parse_file(
 def insert_operaciones(
     conn,  # sqlite3.Connection — not imported at module level to avoid coupling
     rows: list[ParsedRow],
+    user_id: str | None = None,
 ) -> int:
     """Bulk-insert *rows* into the ``operaciones`` table.
 
@@ -344,17 +345,23 @@ def insert_operaciones(
     Args:
         conn: An open ``sqlite3.Connection``.
         rows: Parsed rows from ``parse_file`` / ``parse_excel`` / ``parse_csv``.
+        user_id: Optional owner identifier. When provided, any existing rows
+            for the same user are replaced (deleted first) before inserting,
+            making the upload idempotent for that user.
 
     Returns:
         Number of rows inserted.
     """
+    if user_id is not None:
+        conn.execute("DELETE FROM operaciones WHERE user_id = ?", (user_id,))
     conn.executemany(
         """INSERT INTO operaciones
-               (broker_id, fecha_liquidacion, comprobante_tipo, numero_comprobante,
+               (user_id, broker_id, fecha_liquidacion, comprobante_tipo, numero_comprobante,
                 ticker, cantidad, precio, monto, moneda)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             (
+                user_id,
                 r.broker_id,
                 r.fecha_liquidacion,
                 r.comprobante_tipo,

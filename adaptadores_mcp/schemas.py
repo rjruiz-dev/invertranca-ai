@@ -63,11 +63,11 @@ class ListThesisInput(BaseModel):
 
 
 class CompareInput(BaseModel):
-    instrument_a: str = Field(..., min_length=1)
-    instrument_b: str = Field(..., min_length=1)
+    ticker_a: str = Field(..., min_length=1, description="First U.S. underlying ticker symbol")
+    ticker_b: str = Field(..., min_length=1, description="Second U.S. underlying ticker symbol")
     user_id: str = Field(..., min_length=1)
 
-    @field_validator("instrument_a", "instrument_b")
+    @field_validator("ticker_a", "ticker_b")
     @classmethod
     def ticker_non_empty(cls, v: str) -> str:
         if not v.strip():

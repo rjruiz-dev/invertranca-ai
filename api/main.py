@@ -1,10 +1,10 @@
-"""FastAPI application entry point for InverTranca AI.
+"""Punto de entrada de la aplicación FastAPI para InverTranca AI.
 
-Phase 1 delivers the /health endpoint and database bootstrap.
-Phase 4 adds the portfolio upload endpoint.
-Phase 5 adds the /chat agent endpoint.
-Phase 7 adds LangSmith tracing, audit logging, /metrics, and
-enriched /health checks (SQLite + ChromaDB reachability).
+La Fase 1 entrega el endpoint /health y el bootstrap de la base de datos.
+La Fase 4 agrega el endpoint de subida de cartera.
+La Fase 5 agrega el endpoint /chat del agente.
+La Fase 7 agrega trazas de LangSmith, auditoría de logs, /metrics y
+/health enriquecido (alcance de SQLite + ChromaDB).
 """
 
 import logging
@@ -13,35 +13,36 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Form, Request, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
 from api.db import get_connection, init_db
 from config.logging_config import setup_logging
+from config.settings import settings
 
 setup_logging()
 logger = logging.getLogger(__name__)
 
 
-# ── request models ───────────────────────────────────────────────────────
+# ── modelos de request ─────────────────────────────────────────────────────
 
 
 class ChatRequest(BaseModel):
-    """Payload for ``POST /chat``."""
+    """Payload para ``POST /chat``."""
 
-    message: str = Field(..., min_length=1, description="User message text")
-    thread_id: str = Field(default="default", description="Conversation thread identifier")
+    message: str = Field(..., min_length=1, description="Texto del mensaje del usuario")
+    thread_id: str = Field(default="default", description="Identificador del hilo de conversación")
 
 
-# ── module-level graph (lazy) ─────────────────────────────────────────────
+# ── grafo a nivel de módulo (lazy) ──────────────────────────────────────────
 
 _agent_graph: Any = None
 
 
 def _get_agent():
-    """Return (or build) the compiled LangGraph agent singleton."""
+    """Devuelve (o construye) el singleton del agente LangGraph compilado."""
     global _agent_graph
     if _agent_graph is None:
         from agente import build_graph
@@ -52,14 +53,14 @@ def _get_agent():
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Startup / shutdown lifecycle.
+    """Ciclo de vida de startup / shutdown.
 
-    On startup: initialise SQLite database and configure LangSmith tracing.
+    En el startup: inicializa la base de datos SQLite y configura las trazas de LangSmith.
     """
     logger.info("Starting InverTranca AI …")
     init_db()
 
-    # Phase 7: set up LangSmith tracing (no-op when key is absent)
+    # Fase 7: configura trazas de LangSmith (no-op si falta la key)
     try:
         from observabilidad import setup_langsmith
 
@@ -67,6 +68,15 @@ async def lifespan(application: FastAPI):
         logger.info("LangSmith tracing: %s", "enabled" if ls_enabled else "disabled")
     except Exception as exc:
         logger.warning("LangSmith setup skipped: %s", exc)
+
+    # Fase 7: configura trazas de Arize Phoenix (no-op si está deshabilitado)
+    try:
+        from observabilidad import setup_arize
+
+        arize_enabled = setup_arize()
+        logger.info("Arize Phoenix tracing: %s", "enabled" if arize_enabled else "disabled")
+    except Exception as exc:
+        logger.warning("Arize Phoenix setup skipped: %s", exc)
 
     yield
     logger.info("Shutting down InverTranca AI …")
@@ -79,21 +89,21 @@ app = FastAPI(
 )
 
 
-# ── /health (Phase 1 + 7) ──────────────────────────────────────────────────
+# ── /health (Fase 1 + 7) ───────────────────────────────────────────────────
 
 
 @app.get("/health")
 def health() -> JSONResponse:
-    """Probe endpoint for Docker Compose and K8s health checks.
+    """Endpoint de probe para health checks de Docker Compose y K8s.
 
-    Phase 7 extends the simple ok response with SQLite and ChromaDB
-    reachability checks.  Any failing component degrades the status
-    to ``"degraded"`` and lists the failing checks.
+    La Fase 7 extiende la simple respuesta ok con verificaciones de alcance
+    de SQLite y ChromaDB. Si algún componente falla, el status baja a
+    ``"degraded"`` y lista los checks fallidos.
     """
     checks: dict[str, str] = {}
     all_ok = True
 
-    # ── SQLite reachability ─────────────────────────────────────────────
+    # ── alcance de SQLite ───────────────────────────────────────────────
     try:
         with get_connection() as conn:
             conn.execute("SELECT 1")
@@ -102,10 +112,9 @@ def health() -> JSONResponse:
         checks["sqlite"] = f"error: {exc}"
         all_ok = False
 
-    # ── ChromaDB reachability ───────────────────────────────────────────
+    # ── alcance de ChromaDB ─────────────────────────────────────────────
     try:
         import chromadb
-        from config.settings import settings
 
         client = chromadb.HttpClient(
             host=settings.CHROMA_HOST,
@@ -117,7 +126,7 @@ def health() -> JSONResponse:
         checks["chromadb"] = f"error: {exc}"
         all_ok = False
 
-    # ── LangSmith connectivity (best-effort) ────────────────────────────
+    # ── conectividad de LangSmith (best-effort) ─────────────────────────
     try:
         from observabilidad import is_langsmith_enabled
 
@@ -128,38 +137,62 @@ def health() -> JSONResponse:
     except Exception:
         checks["langsmith"] = "unknown"
 
+    # ── Arize Phoenix (best-effort) ─────────────────────────────────────
+    try:
+        from observabilidad import is_arize_enabled
+
+        if is_arize_enabled():
+            checks["arize"] = "configured"
+        else:
+            checks["arize"] = "disabled"
+    except Exception:
+        checks["arize"] = "unknown"
+
     status = "ok" if all_ok else "degraded"
     return JSONResponse(content={"status": status, "checks": checks})
 
 
-# ── /metrics (Phase 7) ──────────────────────────────────────────────────────
+# ── /metrics (Fase 7) ─────────────────────────────────────────────────────
 
 
 @app.get("/metrics")
 def metrics_endpoint() -> JSONResponse:
-    """Return a snapshot of in-memory observability metrics.
+    """Devuelve una snapshot de las métricas de observabilidad en memoria.
 
-    Counters include total requests, average response time, intent
-    distribution, evidence gate failures, and tool call errors.
+    Los contadores incluyen requests totales, tiempo de respuesta promedio,
+    distribución de intenciones, fallos del evidence gate y errores de tool calls.
     """
     from observabilidad import metrics_snapshot
 
     return JSONResponse(content={"status": "ok", "data": metrics_snapshot()})
 
 
-# ── /portfolio/upload ───────────────────────────────────────────────────────
+# ── redirección a /phoenix UI ───────────────────────────────────────────────
+
+
+@app.get("/phoenix")
+def phoenix_redirect(request: Request) -> RedirectResponse:
+    """Redirige a la UI de Arize Phoenix que corre junto a la API."""
+    host = request.headers.get("host", "localhost").rsplit(":", 1)[0]
+    return RedirectResponse(url=f"http://{host}:{settings.PHOENIX_PORT}")
+
+
+# ── /portfolio/upload ─────────────────────────────────────────────────────
 
 
 @app.post("/portfolio/upload")
-async def portfolio_upload(file: UploadFile) -> JSONResponse:
-    """Accept a Bullmarket Excel (.xlsx) or CSV portfolio export.
+async def portfolio_upload(
+    file: UploadFile,
+    user_id: str = Form(default="demo"),
+) -> JSONResponse:
+    """Acepta un export de cartera de Bullmarket en Excel (.xlsx) o CSV.
 
-    Validates column presence, parses rows with Decimal precision,
-    inserts them into the ``operaciones`` table, and returns a summary
-    with row count, omitted instrument count, and any warnings.
+    Valida la presencia de columnas, parsea las filas con precisión Decimal,
+    las inserta en la tabla ``operaciones`` y devuelve un resumen con la cantidad
+    de filas, instrumentos omitidos y advertencias.
 
-    Returns ``400`` for unsupported formats or schema errors; ``422``
-    when FastAPI rejects the file from validation itself.
+    Devuelve ``400`` para formatos no soportados o errores de schema; ``422``
+    cuando FastAPI rechaza el archivo por validación propia.
     """
     from portfolio.parser import (
         FileTooLargeError,
@@ -169,7 +202,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
     )
     from portfolio.validator import MissingColumnsError
 
-    # ── validate extension early ────────────────────────────────────────
+    # ── valida la extensión temprano ────────────────────────────────────
     if not file.filename:
         return JSONResponse(
             status_code=400, content={"ok": False, "error": "No se recibió ningún archivo"}
@@ -182,7 +215,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
             content={"ok": False, "error": "Solo acepto archivos Excel o CSV."},
         )
 
-    # ── save to temp file so parsers can seek it ────────────────────────
+    # ── guarda en archivo temporal para que los parsers puedan hacer seek ─
     content = await file.read()
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(content)
@@ -212,7 +245,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    # ── insert into database ────────────────────────────────────────────
+    # ── inserta en la base de datos ─────────────────────────────────────
     if not rows:
         return JSONResponse(
             status_code=400,
@@ -221,7 +254,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
 
     try:
         with get_connection() as conn:
-            inserted = insert_operaciones(conn, rows)
+            inserted = insert_operaciones(conn, rows, user_id=user_id)
             conn.commit()
     except Exception as exc:
         logger.exception("portfolio/upload — DB insert error")
@@ -230,7 +263,7 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
             content={"ok": False, "error": f"Error al guardar en la base de datos: {exc}"},
         )
 
-    # ── summary ─────────────────────────────────────────────────────────
+    # ── resumen ─────────────────────────────────────────────────────────
     distinct_tickers = {r.ticker for r in rows if r.ticker}
     omitted = sum(1 for r in rows if r.ticker is None)
 
@@ -252,18 +285,18 @@ async def portfolio_upload(file: UploadFile) -> JSONResponse:
     )
 
 
-# ── /chat agent endpoint (Phase 5 + 7) ─────────────────────────────────────
+# ── endpoint /chat del agente (Fase 5 + 7) ─────────────────────────────────
 
 
 @app.post("/chat")
 async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
-    """Route a user message through the LangGraph cyclic agent.
+    """Enruta un mensaje de usuario a través del agente cíclico de LangGraph.
 
-    Returns the final AI response with intent and evidence metadata.
-    Conversations are isolated by ``thread_id``.
+    Devuelve la respuesta final de la IA con metadata de intención y evidencia.
+    Las conversaciones están aisladas por ``thread_id``.
 
-    Phase 7 adds LangSmith trace enrichment, audit logging, and metrics
-    recording for every invocation.
+    La Fase 7 agrega enriquecimiento de trazas de LangSmith, audit logging y
+    registro de métricas para cada invocación.
     """
     from agente import fresh_state, save_checkpoint
     from observabilidad import (
@@ -286,10 +319,10 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
         state = fresh_state(message)
         state["messages"] = [HumanMessage(content=message)]
 
-        # Phase 7: use the traced wrapper (records timing)
+        # Fase 7: usa el wrapper con trazas (registra timing)
         result, trace_info = traced_graph_invoke(graph, state, thread_id=thread_id)
 
-        # Extract the last AI message
+        # Extrae el último mensaje de la IA
         ai_messages = [
             m for m in result.get("messages", [])
             if hasattr(m, "type") and m.type == "ai"
@@ -298,7 +331,7 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
         intent = result.get("intent") or trace_info.get("intent")
         evidence_passed = result.get("evidence_passed", False)
 
-        # Persist lightweight checkpoint
+        # Persiste un checkpoint liviano
         save_checkpoint(thread_id, result)
 
     except Exception as exc:
@@ -306,7 +339,7 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
         error_str = str(exc)
         answer = f"❌ Error interno: {error_str}"
 
-    # ── Phase 7: extract audit data from result ──────────────────────────
+    # ── Fase 7: extrae datos de auditoría del resultado ──────────────────
     tool_results = result.get("tool_results", []) if result else []
     tools_called_names: list[str] = [
         tr.get("meta", {}).get("tool", "unknown")
@@ -314,26 +347,30 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
         if isinstance(tr, dict) and tr.get("meta", {}).get("tool")
     ] or [intent or "unknown"]
 
-    # Determine evidence status for audit
+    # Determina el estado de evidencia para auditoría
     ev_status = "not_applicable"
     if intent in ("educativa", "comparacion"):
         ev_status = "passed" if evidence_passed else "failed"
 
-    # Count tool errors for metrics
+    # Cuenta errores de tools para métricas
     tool_errors = sum(1 for tr in tool_results if isinstance(tr, dict) and not tr.get("ok"))
 
-    # ── Phase 7: enrich LangSmith trace ──────────────────────────────────
+    # Fase 7: captura uso de tokens y costo
+    token_usage = result.get("token_usage", 0) if result else 0
+    cost_per_run = token_usage * settings.LLM_COST_PER_1M_TOKENS / 1_000_000
+
+    # ── Fase 7: enriquece la traza de LangSmith ──────────────────────────
     enrich_trace_metadata(
         thread_id=thread_id,
         intent=intent,
         tools_called=tools_called_names,
         response_time_ms=trace_info.get("response_time_ms", 0),
-        token_estimate=trace_info.get("token_estimate", 0),
+        token_estimate=token_usage or trace_info.get("token_estimate", 0),
         run_id=result.get("run_id", "") if result else "",
         error=error_str,
     )
 
-    # ── Phase 7: write audit log ─────────────────────────────────────────
+    # ── Fase 7: escribe audit log ────────────────────────────────────────
     log_audit_event(
         thread_id=thread_id,
         intent=intent,
@@ -346,12 +383,14 @@ async def chat_endpoint(payload: ChatRequest) -> JSONResponse:
         run_id=result.get("run_id", "") if result else "",
     )
 
-    # ── Phase 7: record metrics ──────────────────────────────────────────
+    # ── Fase 7: registra métricas ───────────────────────────────────────
     record_request(
         intent=intent,
         response_time_ms=trace_info.get("response_time_ms", 0),
         evidence_passed=evidence_passed if intent in ("educativa", "comparacion") else None,
         tool_errors=tool_errors,
+        token_usage=token_usage,
+        cost_per_run=cost_per_run,
     )
 
     return JSONResponse(

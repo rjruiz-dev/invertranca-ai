@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS instrumentos (
 
 CREATE TABLE IF NOT EXISTS operaciones (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           TEXT,        -- owner of the uploaded portfolio; NULL for legacy rows
     broker_id         INTEGER,
     fecha_liquidacion TEXT,
     comprobante_tipo  TEXT,

@@ -108,21 +108,20 @@ class TestLoadPDFs:
         assert docs == []
 
     def test_loads_pdf_with_metadata(self, tmp_path: Path) -> None:
-        """Mocked PDF loading should attach source and page metadata."""
-        fake_doc = Document(
-            page_content="Contenido de prueba sobre inversiones.",
-            metadata={"source": "test.pdf", "page": 0},
-        )
-        with patch(
-            "retrieval.ingest.PyPDFLoader"
-        ) as mock_loader_cls:
-            # Create a PDF file (even empty) so glob matches
-            (tmp_path / "test.pdf").write_text("dummy")
-            mock_loader_cls.return_value.load.return_value = [fake_doc]
+        """PDF loading should attach source and page metadata."""
+        (tmp_path / "test.pdf").write_text("dummy")
+
+        mock_page = MagicMock()
+        mock_page.extract_text.return_value = "Contenido de prueba sobre inversiones."
+        mock_reader = MagicMock()
+        mock_reader.pages = [mock_page]
+
+        with patch("retrieval.ingest.PdfReader", return_value=mock_reader):
             docs = load_pdfs(str(tmp_path))
             assert len(docs) == 1
             assert docs[0].metadata["source"] == "test.pdf"
-            assert "page" in docs[0].metadata
+            assert docs[0].metadata["page"] == 1
+            assert "Contenido de prueba" in docs[0].page_content
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -155,7 +154,7 @@ class TestGetEmbedder:
         monkeypatch.setattr(retrieval.embedder.settings, "GEMINI_API_KEY", "")
         monkeypatch.setattr(retrieval.embedder.settings, "HF_TOKEN", "")
         with patch(
-            "langchain_community.embeddings.HuggingFaceEmbeddings.__init__",
+            "langchain_huggingface.HuggingFaceEmbeddings.__init__",
             side_effect=Exception("mock download failure"),
         ):
             with pytest.raises(RuntimeError, match="No embedding provider"):

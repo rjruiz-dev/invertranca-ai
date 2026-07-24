@@ -50,6 +50,7 @@ class AgentState(TypedDict):
 
     # ── retry / telemetry ───────────────────────────────────────────────
     retry_count: int                         # 0..2, enforced by evidence gate
+    token_usage: int                         # cumulative LLM tokens consumed in this run
     run_id: str
 
 
@@ -76,5 +77,6 @@ def fresh_state(message: str) -> AgentState:
         final_answer="",
         evidence_passed=False,
         retry_count=0,
+        token_usage=0,
         run_id=str(uuid.uuid4()),
     )

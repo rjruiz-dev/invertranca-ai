@@ -1,6 +1,6 @@
 """PDF ingestion: parse PDFs into LangChain Documents with source/page metadata.
 
-Design §7.1-7.2: uses PyPDFLoader for extraction and RecursiveCharacterTextSplitter
+Design §7.1-7.2: uses pypdf.PdfReader for extraction and RecursiveCharacterTextSplitter
 with heading-aware separators.  Chunk size and overlap are controlled via settings.
 """
 
@@ -9,9 +9,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pypdf import PdfReader
 
 from config.settings import settings
 
@@ -22,16 +22,19 @@ _CHUNK_SEPARATORS = ["\n## ", "\n### ", "\n\n", "\n", ". ", " ", ""]
 
 
 def load_pdfs(pdf_dir: str | Path) -> list[Document]:
-    """Load all PDF files from a directory.
+    """Load all PDF files from a directory recursively.
 
-    Each page becomes a Document with ``source`` (filename) and ``page``
-    metadata.  Empty or unreadable files are skipped with a warning.
+    Each page becomes a Document with ``source`` (relative path from
+    *pdf_dir*) and ``page`` metadata. Empty or unreadable files are skipped
+    with a warning.
 
     Args:
-        pdf_dir: Path to a directory containing ``.pdf`` files.
+        pdf_dir: Path to a directory containing ``.pdf`` files (possibly in
+            subdirectories).
 
     Returns:
-        Flat list of Documents, one per page, ordered by filename then page.
+        Flat list of Documents, one per page, ordered by relative path then
+        page.
 
     Raises:
         FileNotFoundError: If *pdf_dir* does not exist or is not a directory.
@@ -40,24 +43,42 @@ def load_pdfs(pdf_dir: str | Path) -> list[Document]:
     if not pdf_dir.is_dir():
         raise FileNotFoundError(f"PDF directory not found: {pdf_dir}")
 
-    pdf_files = sorted(pdf_dir.glob("*.pdf"))
+    pdf_files = sorted(pdf_dir.rglob("*.pdf"))
     if not pdf_files:
         logger.warning("No PDF files found in %s", pdf_dir)
         return []
 
     all_docs: list[Document] = []
     for pdf_path in pdf_files:
-        logger.info("Loading %s …", pdf_path.name)
-        loader = PyPDFLoader(str(pdf_path))
-        docs = loader.load()
-        for doc in docs:
-            doc.metadata["source"] = pdf_path.name
-            doc.metadata["page"] = doc.metadata.get("page", 0)
+        relative_source = pdf_path.relative_to(pdf_dir).as_posix()
+        logger.info("Loading %s …", relative_source)
+        docs = _load_pdf_documents(pdf_path, relative_source)
         all_docs.extend(docs)
-        logger.info("  → %d pages loaded from %s", len(docs), pdf_path.name)
+        logger.info("  → %d pages loaded from %s", len(docs), relative_source)
 
     logger.info("Total: %d pages from %d PDFs", len(all_docs), len(pdf_files))
     return all_docs
+
+
+def _load_pdf_documents(pdf_path: Path, source: str) -> list[Document]:
+    """Read a single PDF into a list of Documents, one per page.
+
+    Empty pages are skipped. Each Document carries ``source`` (the
+    *source* argument, typically the relative path from the PDF directory)
+    and ``page`` (1-based page number) metadata.
+    """
+    reader = PdfReader(str(pdf_path))
+    docs: list[Document] = []
+    for i, page in enumerate(reader.pages, start=1):
+        text = page.extract_text()
+        if text and text.strip():
+            docs.append(
+                Document(
+                    page_content=text,
+                    metadata={"source": source, "page": i},
+                )
+            )
+    return docs
 
 
 def split_documents(

@@ -64,7 +64,7 @@ def get_embedder() -> Embeddings:
 
     # ── Fallback: HuggingFace ─────────────────────────────────────────
     try:
-        from langchain_community.embeddings import HuggingFaceEmbeddings  # noqa: PLC0415
+        from langchain_huggingface import HuggingFaceEmbeddings  # noqa: PLC0415
 
         logger.info(
             "Creating HuggingFace embedder (model=%s) …",
@@ -75,7 +75,7 @@ def get_embedder() -> Embeddings:
             model_kwargs["token"] = settings.HF_TOKEN
         _embedder = HuggingFaceEmbeddings(
             model_name=settings.HF_EMBEDDING_MODEL,
-            model_kwargs=model_kwargs if model_kwargs else None,  # type: ignore[arg-type]
+            model_kwargs=model_kwargs,  # type: ignore[arg-type]
         )
         # Warm up: load the model eagerly
         _embedder.embed_query("smoke test")

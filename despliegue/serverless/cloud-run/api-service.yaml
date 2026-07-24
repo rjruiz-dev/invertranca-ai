@@ -1,0 +1,65 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: invertranca-api
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        # Allow up to 60 minutes for long graph invocations.
+        run.googleapis.com/timeout: "300s"
+        run.googleapis.com/cpu-throttling: "false"
+    spec:
+      containerConcurrency: 80
+      containers:
+        - image: gcr.io/PROJECT_ID/invertranca-api:latest
+          name: api
+          ports:
+            - containerPort: 8000
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: openai-api-key
+                  key: latest
+            - name: OPENAI_BASE_URL
+              value: "https://opencode-go.com/v1"
+            - name: LLM_MODEL
+              value: "deepseek-v4-pro"
+            - name: LLM_MAX_TOKENS
+              value: "4096"
+            - name: LLM_COST_PER_1M_TOKENS
+              value: "0.0"
+            - name: LANGSMITH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: langsmith-api-key
+                  key: latest
+            - name: LANGCHAIN_TRACING_V2
+              value: "true"
+            - name: LANGSMITH_PROJECT
+              value: "invertranca-ai"
+            - name: CHROMA_HOST
+              value: "YOUR_CHROMA_HOST"
+            - name: CHROMA_PORT
+              value: "8000"
+            - name: CHROMA_COLLECTION
+              value: "invertranca_course"
+          resources:
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 6
+  traffic:
+    - percent: 100
+      latestRevision: true

@@ -1,13 +1,13 @@
-"""LangGraph agent nodes — one function per graph state transition.
+"""Nodos del agente LangGraph — una función por transición de estado del grafo.
 
-Each node reads ``AgentState`` and returns a partial state update
-that the LangGraph runtime merges back into the shared state.
+Cada nodo lee ``AgentState`` y devuelve una actualización parcial del estado
+que el runtime de LangGraph mergea de vuelta en el estado compartido.
 
-Intent routing (§5.1), tool orchestration (§5.3), evidence gate (§5.4),
-and retry handling (§5.5) all live here.
+El routing de intenciones (§5.1), la orquestación de herramientas (§5.3),
+el evidence gate (§5.4) y el manejo de reintentos (§5.5) viven acá.
 
-Phase 6 adds LLM integration via OpenAI-compatible client for scenario
-generation and optional low-confidence router fallback.
+La Fase 6 agrega integración con LLM mediante un cliente compatible con OpenAI
+para generación de escenarios y fallback opcional del router con baja confianza.
 """
 
 from __future__ import annotations
@@ -23,17 +23,18 @@ from openai import OpenAI
 
 from agente.state import AgentState
 from config.settings import settings
+from observabilidad import trace_span
 
 logger = logging.getLogger(__name__)
 
-# ── LLM client (lazy singleton) ───────────────────────────────────────────
+# ── cliente de LLM (singleton lazy) ───────────────────────────────────────
 
 _llm_client: OpenAI | None = None
 
 
 def _get_llm() -> OpenAI:
-    """Return (or create) an OpenAI-compatible client pointing at the
-    configured OpenCode Go endpoint."""
+    """Devuelve (o crea) un cliente compatible con OpenAI apuntando al
+    endpoint configurado de OpenCode Go."""
     global _llm_client
     if _llm_client is None:
         _llm_client = OpenAI(
@@ -44,19 +45,20 @@ def _get_llm() -> OpenAI:
     return _llm_client
 
 
-def _call_llm(prompt: str, system: str = "", max_tokens: int | None = None) -> str:
-    """Send a prompt to the LLM and return the text response.
+def _call_llm(prompt: str, system: str = "", max_tokens: int | None = None) -> tuple[str, int]:
+    """Envía un prompt al LLM y devuelve la respuesta de texto más el uso de tokens.
 
     Args:
-        prompt: The user/content prompt.
-        system: Optional system message.
-        max_tokens: Override ``settings.LLM_MAX_TOKENS``.
+        prompt: El prompt de usuario/contenido.
+        system: Mensaje de sistema opcional.
+        max_tokens: Sobreescribe ``settings.LLM_MAX_TOKENS``.
 
     Returns:
-        The generated text, or a fallback message on error.
+        Una tupla de (texto generado, tokens totales consumidos). En caso de error,
+        devuelve el prompt original y 0 tokens.
     """
     if not settings.OPENAI_API_KEY:
-        return prompt  # no-op when no key configured
+        return prompt, 0  # no-op cuando no hay key configurada
 
     messages: list[dict[str, str]] = []
     if system:
@@ -72,20 +74,24 @@ def _call_llm(prompt: str, system: str = "", max_tokens: int | None = None) -> s
             max_tokens=max_tokens or settings.LLM_MAX_TOKENS,
         )
         content = response.choices[0].message.content or ""
-        logger.info("LLM call → %d tokens used", response.usage.total_tokens if response.usage else 0)
-        return content
+        total_tokens = response.usage.total_tokens if response.usage else 0
+        logger.info("LLM call → %d tokens used", total_tokens)
+        return content, total_tokens
     except Exception as exc:
         logger.warning("LLM call failed (%s) — falling back to prompt", exc)
-        time.sleep(0.5)  # brief backoff
-        return prompt
+        time.sleep(0.5)  # breve backoff
+        return prompt, 0
 
-# ── intent keywords mapping (fast path, no LLM call) ──────────────────────
+# ── mapeo de keywords por intención (camino rápido, sin llamada al LLM) ───
 
 _INTENT_KEYWORDS: dict[str, list[str]] = {
     "educativa": [
         "qué es", "que es", "cómo funciona", "como funciona", "definición",
         "definicion", "explicame", "explicá", "explica", "qué significa",
-        "curso", "para qué sirve", "cuándo",
+        "curso", "para qué sirve", "cuándo", "listame", "listá", "lista",
+        "cuáles son", "cuales son", "cuál es", "cual es",
+        "instrumentos", "renta fija", "renta variable", "bonos", "acciones",
+        "cedears", "fondos", "fci", " caución", "caucion", "mep", "dolar",
     ],
     "alerta": [
         "alerta", "alertar", "aviso", "avisame", "avisá", "notificar",
@@ -121,10 +127,10 @@ _INTENT_KEYWORDS: dict[str, list[str]] = {
 
 
 def _rule_router(text: str) -> tuple[str, float]:
-    """Keyword-based intent classifier — fast path that saves an LLM call.
+    """Clasificador de intención basado en keywords — camino rápido que ahorra una llamada al LLM.
 
-    Returns (intent, confidence) where confidence is 1.0 for a single-
-    keyword match and 0.0 when nothing matches.
+    Devuelve (intención, confianza) donde la confianza es 1.0 para un match
+    por keyword y 0.0 cuando no hay coincidencias.
     """
     lower = text.lower()
     scores: dict[str, int] = {}
@@ -141,15 +147,15 @@ def _rule_router(text: str) -> tuple[str, float]:
 
 
 def _extract_entities(text: str) -> dict[str, Any]:
-    """Pull ticker, timeframe, condition, and other structured slots
-    from the user message with simple regex heuristics.
+    """Extrae ticker, timeframe, condición y otros slots estructurados
+    del mensaje del usuario con heurísticas simples de regex.
 
-    Returns a dict; missing slots are absent (not ``None``).
+    Devuelve un dict; los slots faltantes están ausentes (no ``None``).
     """
     entities: dict[str, Any] = {}
     lower = text.lower()
 
-    # ── ticker: 1-5 uppercase letters, optionally prefixed ──────────────
+    # ── ticker: 1-5 letras mayúsculas, opcionalmente con prefijo ─────────
     ticker_match = re.search(r"\b([A-Z]{1,5})\b", text)
     if ticker_match:
         entities["ticker"] = ticker_match.group(1)
@@ -162,7 +168,7 @@ def _extract_entities(text: str) -> dict[str, Any]:
     elif any(w in lower for w in ("mensual", "mes", "monthly", "1mo")):
         entities["timeframe"] = "1mo"
 
-    # ── condition / target for alerts ───────────────────────────────────
+    # ── condición / objetivo para alertas ─────────────────────────────────
     cond_match = re.search(r"(mayor|superior|por encima|por debajo|menor|inferior)\s+(?:a|de)\s*\$?(\d+[\.,]?\d*)", lower)
     if cond_match:
         direction = cond_match.group(1)
@@ -172,7 +178,7 @@ def _extract_entities(text: str) -> dict[str, Any]:
             entities["condition"] = "<"
         entities["target"] = float(cond_match.group(2).replace(",", "."))
 
-    # ── prediction for thesis ───────────────────────────────────────────
+    # ── predicción para tesis ───────────────────────────────────────────
     if any(w in lower for w in ("alcista", "bullish", "va a subir")):
         entities["prediction"] = "bullish"
     elif any(w in lower for w in ("bajista", "bearish", "va a bajar")):
@@ -183,7 +189,7 @@ def _extract_entities(text: str) -> dict[str, Any]:
     if target_match:
         entities["target_price"] = float(target_match.group(1).replace(",", "."))
 
-    # ── rationale ───────────────────────────────────────────────────────
+    # ── justificación ───────────────────────────────────────────────────
     rationale_match = re.search(r"(?:porque|por que|razón|razon|motivo)\s*:?\s*(.+)", lower)
     if rationale_match:
         entities["rationale"] = rationale_match.group(1).strip()[:settings.MAX_RATIONALE_TOKENS]
@@ -191,15 +197,15 @@ def _extract_entities(text: str) -> dict[str, Any]:
     return entities
 
 
-# ── nodes ─────────────────────────────────────────────────────────────────
+# ── nodos ─────────────────────────────────────────────────────────────────
 
 
 def router_node(state: AgentState) -> dict[str, Any]:
-    """Classify the latest human message and route accordingly.
+    """Clasifica el último mensaje humano y enruta según corresponda.
 
-    Uses keyword heuristics first; falls back to ``contexto`` when
-    nothing matches.  Sets ``intent``, ``extracted_entities``, and
-    ``missing_fields`` in state.
+    Usa primero heurísticas de keywords; hace fallback a ``contexto`` cuando
+    no hay coincidencias. Setea ``intent``, ``extracted_entities`` y
+    ``missing_fields`` en el estado.
     """
     human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
     if not human_msgs:
@@ -209,67 +215,74 @@ def router_node(state: AgentState) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         return {}
 
-    intent, confidence = _rule_router(text)
+    with trace_span("router_node", {"message_preview": text[:80]}):
+        intent, confidence = _rule_router(text)
 
-    # ── LLM fallback for low-confidence keyword classification ─────────
-    if (intent == "" or confidence < settings.INTENT_CONFIDENCE_THRESHOLD) and settings.OPENAI_API_KEY:
-        try:
-            llm_intent = _call_llm(
-                prompt=f"Clasificá la intención de este mensaje en UNA sola palabra: "
-                f"educativa, activo, cartera, alerta, hipotesis, comparacion, contexto. "
-                f"Mensaje: {text}",
-                system="Sos un clasificador de intenciones. Respondé solo con la palabra exacta.",
-                max_tokens=16,
-            )
-            llm_intent = llm_intent.strip().lower().rstrip(".")
-            valid = {"educativa", "activo", "cartera", "alerta", "hipotesis", "comparacion", "contexto"}
-            if llm_intent in valid:
-                intent = llm_intent
-                confidence = 0.8
-                logger.info("router → LLM fallback classified as %r", intent)
-        except Exception:
-            pass  # keep keyword result
+        # ── fallback a LLM para clasificación de baja confianza ───────────
+        if (intent == "" or confidence < settings.INTENT_CONFIDENCE_THRESHOLD) and settings.OPENAI_API_KEY:
+            try:
+                llm_intent, _ = _call_llm(
+                    prompt=f"Clasificá la intención de este mensaje en UNA sola palabra: "
+                    f"educativa, activo, cartera, alerta, hipotesis, comparacion, contexto. "
+                    f"Mensaje: {text}",
+                    system="Sos un clasificador de intenciones. Respondé solo con la palabra exacta.",
+                    max_tokens=64,
+                )
+                llm_intent = llm_intent.strip().lower().rstrip(".")
+                valid = {"educativa", "activo", "cartera", "alerta", "hipotesis", "comparacion", "contexto"}
+                if llm_intent in valid:
+                    intent = llm_intent
+                    confidence = 0.8
+                    logger.info("router → LLM fallback classified as %r", intent)
+            except Exception:
+                pass  # mantiene el resultado por keywords
 
-    entities = _extract_entities(text)
+        # Default a educativa para preguntas generales del curso cuando no hay match
+        if not intent:
+            intent = "educativa"
+            confidence = 0.5
+            logger.info("router → no keyword match; defaulting to educativa")
 
-    # ── determine missing fields ─────────────────────────────────────────
-    missing: list[str] = []
+        entities = _extract_entities(text)
 
-    if intent in ("activo", "alerta", "hipotesis", "comparacion"):
-        if "ticker" not in entities:
-            missing.append("ticker")
+        # ── determina campos faltantes ────────────────────────────────────
+        missing: list[str] = []
 
-    if intent == "alerta":
-        if "condition" not in entities:
-            missing.append("condition")
-        if "target" not in entities:
-            missing.append("target")
+        if intent in ("activo", "alerta", "hipotesis", "comparacion"):
+            if "ticker" not in entities:
+                missing.append("ticker")
 
-    if intent == "cartera":
-        # Check if portfolio has been uploaded previously (heuristic)
-        pass
+        if intent == "alerta":
+            if "condition" not in entities:
+                missing.append("condition")
+            if "target" not in entities:
+                missing.append("target")
 
-    logger.info(
-        "router → intent=%r confidence=%.2f entities=%r missing=%r",
-        intent,
-        confidence,
-        entities,
-        missing,
-    )
+        if intent == "cartera":
+            # Chequea si la cartera fue subida previamente (heurística)
+            pass
 
-    return {
-        "intent": intent,
-        "intent_confidence": confidence,
-        "extracted_entities": entities,
-        "missing_fields": missing,
-    }
+        logger.info(
+            "router → intent=%r confidence=%.2f entities=%r missing=%r",
+            intent,
+            confidence,
+            entities,
+            missing,
+        )
+
+        return {
+            "intent": intent,
+            "intent_confidence": confidence,
+            "extracted_entities": entities,
+            "missing_fields": missing,
+        }
 
 
 def ask_missing_node(state: AgentState) -> dict[str, Any]:
-    """Compose a natural-language question asking for one missing field.
+    """Compone una pregunta en lenguaje natural pidiendo un campo faltante.
 
-    The message is returned as an ``AIMessage`` so the user can reply
-    and the graph can be invoked again with the updated state.
+    El mensaje se devuelve como ``AIMessage`` para que el usuario pueda responder
+    y el grafo se invoque de nuevo con el estado actualizado.
     """
     missing = state.get("missing_fields", [])
     if not missing:
@@ -290,43 +303,44 @@ def ask_missing_node(state: AgentState) -> dict[str, Any]:
 
 
 def retrieve_node(state: AgentState) -> dict[str, Any]:
-    """Search ChromaDB with the latest user query and store top-k results.
+    """Busca en ChromaDB con la última consulta del usuario y almacena los top-k resultados.
 
-    Requires the ChromaDB HTTP service to be running.
-    Falls back to an empty list on error so the graph can still proceed.
+    Requiere que el servicio HTTP de ChromaDB esté corriendo.
+    Hace fallback a lista vacía ante errores para que el grafo pueda continuar.
     """
     human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
     query = human_msgs[-1].content if human_msgs else ""
     if not isinstance(query, str) or not query.strip():
         return {"retrieved_docs": []}
 
-    try:
-        from retrieval.embedder import get_embedder
-        from retrieval.vector_store import search
-
-        embedder = get_embedder()
-        docs = search(query, embedder, k=settings.RETRIEVAL_K)
-
-        # ── rerank if available ──────────────────────────────────────────
+    with trace_span("retrieve_node", {"query_preview": query[:80], "k": settings.RETRIEVAL_K}):
         try:
-            from ranking.reranker import rerank
+            from retrieval.embedder import get_embedder
+            from retrieval.vector_store import search
 
-            docs = rerank(query, docs, top_k=settings.RERANK_TOP_K)
-        except Exception:
-            logger.debug("Reranker unavailable — using raw retrieval results")
+            embedder = get_embedder()
+            docs = search(query, embedder, k=settings.RETRIEVAL_K)
 
-        logger.info("retrieve → %d docs for query %.60r", len(docs), query)
-        return {"retrieved_docs": docs}
-    except Exception as exc:
-        logger.warning("retrieve → failed (ChromaDB may be down): %s", exc)
-        return {"retrieved_docs": []}
+            # ── re-rankea si está disponible ──────────────────────────────
+            try:
+                from ranking.reranker import rerank
+
+                docs = rerank(query, docs, top_k=settings.RERANK_TOP_K)
+            except Exception:
+                logger.debug("Reranker unavailable — using raw retrieval results")
+
+            logger.info("retrieve → %d docs for query %.60r", len(docs), query)
+            return {"retrieved_docs": docs}
+        except Exception as exc:
+            logger.warning("retrieve → failed (ChromaDB may be down): %s", exc)
+            return {"retrieved_docs": []}
 
 
 def tool_executor_node(state: AgentState) -> dict[str, Any]:
-    """Dispatch the correct MCP tool(s) based on the resolved intent.
+    """Despacha las herramientas MCP correctas según la intención resuelta.
 
-    Tool results are stored as ``tool_results``; failures increment
-    ``retry_count`` and produce an error entry.
+    Los resultados de las herramientas se guardan como ``tool_results``; los fallos
+    incrementan ``retry_count`` y producen una entrada de error.
     """
     intent = state.get("intent", "")
     entities = state.get("extracted_entities", {})
@@ -379,7 +393,7 @@ def tool_executor_node(state: AgentState) -> dict[str, Any]:
                 }))
 
         elif intent in ("contexto",):
-            # No tool needed — the user provided the context directly
+            # No hace falta tool — el usuario proporcionó el contexto directamente
             results.append({"ok": True, "data": "contexto_provisto", "error": None, "meta": {}})
 
     except Exception as exc:
@@ -387,7 +401,7 @@ def tool_executor_node(state: AgentState) -> dict[str, Any]:
         retry_count += 1
         results.append({"ok": False, "data": None, "error": str(exc), "meta": {}})
 
-    # ── detect failures and increment retries ────────────────────────────
+    # ── detecta fallos e incrementa reintentos ──────────────────────────
     failed = any(not r.get("ok") for r in results)
     if failed:
         retry_count += 1
@@ -398,120 +412,138 @@ def tool_executor_node(state: AgentState) -> dict[str, Any]:
 
 
 def generate_node(state: AgentState) -> dict[str, Any]:
-    """Produce a draft answer using the LLM, retrieved docs, and tool results.
+    """Produce un borrador de respuesta usando el LLM, documentos recuperados y resultados de tools.
 
-    The generated text is stored as ``draft_answer``; evidence validation
-    happens in the next node.
+    El texto generado se guarda como ``draft_answer``; la validación de evidencia
+    ocurre en el nodo siguiente.
 
-    Phase 6: for ``activo`` intent, integrates LLM-driven scenario generation
-    using the OpenCode Go API.  Falls back to the built-in scenario generator
-    when the LLM key is not configured.
+    Fase 6: para la intención ``activo``, integra generación de escenarios
+    impulsada por LLM usando la API de OpenCode Go. Hace fallback al generador
+    de escenarios built-in cuando la key del LLM no está configurada.
     """
     intent = state.get("intent", "contexto")
     docs = state.get("retrieved_docs", [])
     tool_results = state.get("tool_results", [])
     entities = state.get("extracted_entities", {})
 
-    # ── educativa / comparison: answer from retrieved docs ──────────────
-    if intent in ("educativa", "comparacion") and docs:
-        context = "\n\n".join(
-            f"[source: {d.metadata.get('source', 'desconocido')}, "
-            f"page {d.metadata.get('page', '?')}]\n{d.page_content}"
-            for d in docs[:settings.RERANK_TOP_K]
-        )
+    with trace_span("generate_node", {"intent": intent, "tool_results": len(tool_results)}):
+        # ── educativa / comparación: responde desde documentos recuperados ─
+        if intent in ("educativa", "comparacion") and docs:
+            context = "\n\n".join(
+                f"[source: {d.metadata.get('source', 'desconocido')}, "
+                f"page {d.metadata.get('page', '?')}]\n{d.page_content}"
+                for d in docs[:settings.RERANK_TOP_K]
+            )
 
-        human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
-        question = human_msgs[-1].content if human_msgs else ""
+            human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
+            question = human_msgs[-1].content if human_msgs else ""
 
-        system = (
-            "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
-            "Respondé en español. Citá las fuentes entre corchetes: [source: archivo, page N]. "
-            "Si la respuesta no está en los fragmentos, decí claramente: "
-            "'No encontré evidencia en el material del curso para responder eso.'."
-        )
-        draft = _call_llm(
-            prompt=f"Fragmentos del curso:\n\n{context}\n\nPregunta: {question}",
-            system=system,
-        )
-        return {"draft_answer": draft}
+            system = (
+                "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+                "Respondé en español con un párrafo fluido y natural, como si le explicaras a un estudiante del curso. "
+                "No uses listas con viñetas a menos que sea estrictamente necesario para organizar conceptos complejos. "
+                "Incluí las fuentes al final de la respuesta en una sección 'Fuentes:' con el formato [source: archivo, page N]. "
+                "Si la respuesta no está en los fragmentos, decí claramente: "
+                "'No encontré evidencia en el material del curso para responder eso.' ."
+            )
+            draft, tokens = _call_llm(
+                prompt=f"Fragmentos del curso:\n\n{context}\n\nPregunta: {question}",
+                system=system,
+            )
+            return {"draft_answer": draft, "token_usage": tokens}
 
-    # ── activo: scenario generation via LLM ────────────────────────────
-    if intent == "activo" and tool_results:
-        ticker = entities.get("ticker", "")
-        # Extract indicator data from the first successful tool result
-        indicators: dict[str, Any] = {}
-        for tr in tool_results:
-            if tr.get("ok") and isinstance(tr.get("data"), dict):
-                data = tr["data"]
-                if "ema_20" in data:
-                    indicators = data
-                    break
+        # ── activo: generación de escenarios vía LLM ───────────────────────
+        if intent == "activo" and tool_results:
+            ticker = entities.get("ticker", "")
+            # Extrae datos de indicadores del primer resultado de tool exitoso
+            indicators: dict[str, Any] = {}
+            for tr in tool_results:
+                if tr.get("ok") and isinstance(tr.get("data"), dict):
+                    data = tr["data"]
+                    if "ema_20" in data:
+                        indicators = data
+                        break
 
-        if indicators and ticker:
-            try:
-                from orquestacion.cedears import resolve_ticker
-                from orquestacion.scenarios import generate_scenarios, is_rag_available
+            if indicators and ticker:
+                try:
+                    from orquestacion.cedears import resolve_ticker
+                    from orquestacion.scenarios import generate_scenarios, is_rag_available
 
-                us_ticker, company = resolve_ticker(ticker)
-                scenarios_data = generate_scenarios(us_ticker, indicators)
-                rag_available = is_rag_available()
-                label_note = (
-                    "" if rag_available
-                    else "\n⚠️ **Este análisis es un borrador — no fue verificado con el material del curso.**"
-                )
+                    us_ticker, company = resolve_ticker(ticker)
+                    scenarios_data = generate_scenarios(us_ticker, indicators)
+                    rag_available = is_rag_available()
+                    label_note = (
+                        "" if rag_available
+                        else "\n⚠️ **Este análisis es un borrador — no fue verificado con el material del curso.**"
+                    )
 
-                # Build a structured prompt for the LLM
-                scenario_prompt = _format_scenario_prompt(
-                    ticker=ticker,
-                    company=company,
-                    scenarios_data=scenarios_data,
-                    label_note=label_note,
-                )
+                    # Arma un prompt estructurado para el LLM
+                    scenario_prompt = _format_scenario_prompt(
+                        ticker=ticker,
+                        company=company,
+                        scenarios_data=scenarios_data,
+                        label_note=label_note,
+                    )
+                    system = (
+                        "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+                        "Generá escenarios como HIPÓTESIS educativas, nunca recomendaciones de inversión. "
+                        "Respondé en español, con formato claro para tarjetas de Chainlit. "
+                        "Incluí siempre un disclaimer de que esto es análisis educativo, no asesoramiento financiero."
+                    )
+                    draft, tokens = _call_llm(prompt=scenario_prompt, system=system)
+                    return {"draft_answer": draft, "token_usage": tokens}
+                except ValueError as exc:
+                    # Ticker no está en la whitelist
+                    return {"draft_answer": str(exc)}
+                except Exception as exc:
+                    logger.warning("Scenario generation failed: %s — falling back", exc)
+
+        # ── cartera / otros resultados de tools: formatea para el LLM ────
+        if tool_results:
+            parts: list[str] = []
+            for tr in tool_results:
+                if tr.get("ok") and tr.get("data"):
+                    data = tr["data"]
+                    if isinstance(data, dict):
+                        parts.append(_summarise_tool_data(data))
+                    elif isinstance(data, list):
+                        parts.append(f"{len(data)} elementos obtenidos.")
+                    else:
+                        parts.append(str(data)[:settings.MAX_TOOL_OUTPUT_TOKENS])
+                elif not tr.get("ok"):
+                    parts.append(f"[Error: {tr.get('error', 'desconocido')}]")
+
+            summary = "\n".join(parts)
+            ticker = entities.get("ticker", "")
+
+            if intent == "cartera":
                 system = (
                     "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
-                    "Generá escenarios como HIPÓTESIS educativas, nunca recomendaciones de inversión. "
-                    "Respondé en español, con formato claro para tarjetas de Chainlit. "
-                    "Incluí siempre un disclaimer de que esto es análisis educativo, no asesoramiento financiero."
+                    "Interpretá la cartera como una foto actual de posiciones netas: cada ticker "
+                    "suma sus compras (monto negativo) y ventas (monto positivo), y solo se muestran "
+                    "los tickers con posición neta distinta de cero. "
+                    "Incluí obligatoriamente: top 5 posiciones con su porcentaje sobre el total, "
+                    "desglose por clase de activo (Bonos, Cedears, Fondos, Acciones), "
+                    "advertencias concretas de concentración si algún ticker supera el umbral, "
+                    "y la moneda principal. No des consejos de inversión ni recomendaciones de compra/venta; "
+                    "etiquetá cualquier escenario como hipótesis educativa. Respondé en español, "
+                    "en formato markdown."
                 )
-                draft = _call_llm(prompt=scenario_prompt, system=system)
-                return {"draft_answer": draft}
-            except ValueError as exc:
-                # Ticker not in whitelist
-                return {"draft_answer": str(exc)}
-            except Exception as exc:
-                logger.warning("Scenario generation failed: %s — falling back", exc)
+            else:
+                system = (
+                    "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
+                    "Resumí estos datos en español de forma clara, sin dar consejos de inversión. "
+                    "Etiquetá los escenarios como hipótesis. Respondé en formato markdown."
+                )
+            prompt = (
+                f"Datos obtenidos:\n{summary}\n\n"
+                f"{'Ticker: ' + ticker + '.' if ticker else ''}"
+            )
+            draft, tokens = _call_llm(prompt=prompt, system=system)
+            return {"draft_answer": draft, "token_usage": tokens}
 
-    # ── cartera / other tool results: format for LLM ────────────────────
-    if tool_results:
-        parts: list[str] = []
-        for tr in tool_results:
-            if tr.get("ok") and tr.get("data"):
-                data = tr["data"]
-                if isinstance(data, dict):
-                    parts.append(_summarise_tool_data(data))
-                elif isinstance(data, list):
-                    parts.append(f"{len(data)} elementos obtenidos.")
-                else:
-                    parts.append(str(data)[:settings.MAX_TOOL_OUTPUT_TOKENS])
-            elif not tr.get("ok"):
-                parts.append(f"[Error: {tr.get('error', 'desconocido')}]")
-
-        summary = "\n".join(parts)
-        ticker = entities.get("ticker", "")
-        system = (
-            "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
-            "Resumí estos datos en español de forma clara, sin dar consejos de inversión. "
-            "Etiquetá los escenarios como hipótesis. Respondé en formato markdown."
-        )
-        prompt = (
-            f"Datos obtenidos:\n{summary}\n\n"
-            f"{'Ticker: ' + ticker + '.' if ticker else ''}"
-        )
-        draft = _call_llm(prompt=prompt, system=system)
-        return {"draft_answer": draft}
-
-    # ── alerta / hipotesis / contexto: simple confirmation ──────────────
-    return {"draft_answer": "Procesado."}
+        # ── alerta / hipotesis / contexto: confirmación simple ────────────
+        return {"draft_answer": "Procesado.", "token_usage": 0}
 
 
 def _format_scenario_prompt(
@@ -520,10 +552,10 @@ def _format_scenario_prompt(
     scenarios_data: dict[str, Any],
     label_note: str = "",
 ) -> str:
-    """Format scenario data into a structured LLM prompt for Chainlit cards.
+    """Formatea datos de escenarios en un prompt estructurado para LLM, pensado para tarjetas de Chainlit.
 
-    Produces a prompt that asks the LLM to generate clean markdown suitable
-    for Chainlit's ``cl.Message`` elements.
+    Produce un prompt que le pide al LLM generar markdown limpio adecuado
+    para los elementos ``cl.Message`` de Chainlit.
     """
     indicators = scenarios_data.get("indicators_summary", {})
     scenarios = scenarios_data.get("scenarios", [])
@@ -569,10 +601,50 @@ def _format_scenario_prompt(
 
 
 def _summarise_tool_data(data: dict[str, Any], max_keys: int = 12) -> str:
-    """Collapse a tool-result dict into a compact summary string.
+    """Colapsa un dict de resultado de tool en un resumen compacto y amigable para LLM.
 
-    Skips very large values to stay under token budgets.
+    Preserva valores reales para dicts anidados y listas (top-N, flags, etc.)
+    manteniéndose bajo los presupuestos de tokens. Los dicts se ordenan por valor
+    descendente; las listas de dicts muestran campos clave; los valores simples se
+    conservan textualmente.
     """
+
+    def _truncate(text: str, limit: int = 600) -> str:
+        if len(text) > limit:
+            return text[: limit - 3] + "..."
+        return text
+
+    def _numeric_key(item: tuple[str, Any]) -> float:
+        try:
+            return float(item[1])  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _fmt_dict(value: dict[str, Any], limit: int = 600) -> str:
+        items = sorted(value.items(), key=_numeric_key, reverse=True)[:10]
+        parts = [f"{k} {v}" for k, v in items]
+        return _truncate(", ".join(parts), limit)
+
+    def _fmt_list_of_dicts(value: list[dict[str, Any]], limit: int = 600) -> str:
+        parts: list[str] = []
+        for item in value[:10]:
+            if isinstance(item, dict):
+                ticker = item.get("ticker", "")
+                monto = item.get("monto", "")
+                pct = item.get("pct", "")
+                if ticker and monto != "" and pct != "":
+                    parts.append(f"{ticker} ${monto:,.0f} ({pct}%)")
+                elif ticker and pct != "":
+                    parts.append(f"{ticker} ({pct}%)")
+                else:
+                    parts.append(", ".join(f"{kk} {vv}" for kk, vv in item.items()))
+            else:
+                parts.append(str(item))
+        return _truncate(", ".join(parts), limit)
+
+    def _fmt_simple_list(value: list[Any], limit: int = 600) -> str:
+        return _truncate(", ".join(str(v) for v in value[:10]), limit)
+
     lines: list[str] = []
     for k, v in list(data.items())[:max_keys]:
         if isinstance(v, (int, float, str)):
@@ -580,52 +652,57 @@ def _summarise_tool_data(data: dict[str, Any], max_keys: int = 12) -> str:
             if len(val_str) > 200:
                 val_str = val_str[:197] + "..."
             lines.append(f"- {k}: {val_str}")
+        elif isinstance(v, dict):
+            lines.append(f"- {k}: {_fmt_dict(v)}")
+        elif isinstance(v, list) and v and isinstance(v[0], dict):
+            lines.append(f"- {k}: {_fmt_list_of_dicts(v)}")  # type: ignore[arg-type]
         elif isinstance(v, list):
-            lines.append(f"- {k}: [{len(v)} elementos]")
+            lines.append(f"- {k}: {_fmt_simple_list(v)}")
         else:
             lines.append(f"- {k}: <resumen omitido>")
     return "\n".join(lines)
 
 
 def evidence_gate_node(state: AgentState) -> dict[str, Any]:
-    """Check whether the draft answer contains citations or a 'no evidence'
-    disclaimer.  Routes back to ``generate`` on failure (up to 2 retries).
+    """Revisa si el borrador de respuesta contiene citas o un disclaimer de 'no hay evidencia'.
+    En caso de fallo, vuelve a ``generate`` (hasta 2 reintentos).
 
-    Phase 6: intents like ``activo`` and ``cartera`` pass through when
-    they contain tool data (they don't need PDF citations).  Only
-    ``educativa`` and ``comparacion`` require citation validation.
+    Fase 6: intenciones como ``activo`` y ``cartera`` pasan cuando contienen
+    datos de tools (no necesitan citas de PDF). Solo ``educativa`` y
+    ``comparacion`` requieren validación de citas.
     """
     draft = state.get("draft_answer", "")
     intent = state.get("intent", "")
     retry_count = state.get("retry_count", 0)
 
-    # ── intents that don't require RAG citations ────────────────────────
-    if intent in ("activo", "cartera", "contexto", "alerta", "hipotesis"):
-        if draft.strip() and draft.strip() != "Procesado.":
-            logger.info("evidence_gate → passed (non-RAG intent=%r)", intent)
+    with trace_span("evidence_gate_node", {"intent": intent, "retry_count": retry_count}):
+        # ── intenciones que no requieren citas RAG ─────────────────────────
+        if intent in ("activo", "cartera", "contexto", "alerta", "hipotesis"):
+            if draft.strip() and draft.strip() != "Procesado.":
+                logger.info("evidence_gate → passed (non-RAG intent=%r)", intent)
+                return {"evidence_passed": True}
+
+        # Una cita de evidencia se ve como [source: ..., page N]
+        has_citation = bool(re.search(r"\[source:\s*.+?,\s*page\s*\d+\]", draft, re.IGNORECASE))
+        has_disclaimer = "no encontré evidencia" in draft.lower() or "sin evidencia" in draft.lower()
+
+        if has_citation or has_disclaimer:
+            logger.info("evidence_gate → passed (citation=%r disclaimer=%r)", has_citation, has_disclaimer)
             return {"evidence_passed": True}
 
-    # An evidence citation looks like [source: ..., page N]
-    has_citation = bool(re.search(r"\[source:\s*.+?,\s*page\s*\d+\]", draft, re.IGNORECASE))
-    has_disclaimer = "no encontré evidencia" in draft.lower() or "sin evidencia" in draft.lower()
+        if retry_count >= settings.MAX_RETRY_COUNT:
+            fallback = (
+                "No encontré evidencia en el material del curso para responder eso. "
+                "Probá reformulando la pregunta o consultá el material original."
+            )
+            logger.info("evidence_gate → exhausted (retry_count=%d); fallback", retry_count)
+            return {"evidence_passed": False, "final_answer": fallback}
 
-    if has_citation or has_disclaimer:
-        logger.info("evidence_gate → passed (citation=%r disclaimer=%r)", has_citation, has_disclaimer)
-        return {"evidence_passed": True}
-
-    if retry_count >= settings.MAX_RETRY_COUNT:
-        fallback = (
-            "No encontré evidencia en el material del curso para responder eso. "
-            "Probá reformulando la pregunta o consultá el material original."
-        )
-        logger.info("evidence_gate → exhausted (retry_count=%d); fallback", retry_count)
-        return {"evidence_passed": False, "final_answer": fallback}
-
-    logger.info("evidence_gate → fail (retry_count=%d → %d)", retry_count, retry_count + 1)
-    return {"evidence_passed": False, "retry_count": retry_count + 1}
+        logger.info("evidence_gate → fail (retry_count=%d → %d)", retry_count, retry_count + 1)
+        return {"evidence_passed": False, "retry_count": retry_count + 1}
 
 
 def respond_node(state: AgentState) -> dict[str, Any]:
-    """Produce the final AIMessage from ``final_answer`` or ``draft_answer``."""
+    """Produce el AIMessage final a partir de ``final_answer`` o ``draft_answer``."""
     answer = state.get("final_answer") or state.get("draft_answer") or "No pude generar una respuesta."
     return {"messages": [AIMessage(content=answer)]}

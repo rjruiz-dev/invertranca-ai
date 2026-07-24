@@ -20,9 +20,9 @@ al componente de InverTranca AI que la implementa.
 | Capa | Componente | Archivos clave | Estado |
 |------|------------|----------------|--------|
 | **Escenarios técnicos** | CEDEAR whitelist + escenarios alcista/base/bajista | `orquestacion/scenarios.py`, `orquestacion/cedears.py` | ✅ |
-| **Observabilidad** | LangSmith traces, audit log JSON Lines, métricas, health checks | `observabilidad/langsmith_config.py`, `observabilidad/audit.py`, `observabilidad/metrics.py` | ✅ |
+| **Observabilidad** | LangSmith traces, Arize Phoenix traces, audit log JSON Lines, métricas de latencia/tokens/costo/hallucination rate, health checks | `observabilidad/langsmith_config.py`, `observabilidad/arize_config.py`, `observabilidad/audit.py`, `observabilidad/metrics.py` | ✅ |
 | **UI conversacional** | Chainlit con sidebar, quick actions, streaming | `ui/app.py`, `.chainlit/config.toml` | ✅ |
-| **Deployment** | Docker Compose + Kubernetes manifests | `despliegue/docker/`, `despliegue/kubernetes/` | ✅ |
+| **Deployment** | Docker Compose + Kubernetes manifests + Cloud Run serverless | `despliegue/docker/`, `despliegue/kubernetes/`, `despliegue/serverless/cloud-run/` | ✅ |
 
 ## Verificación funcional
 
@@ -34,10 +34,11 @@ Cada criterio de éxito del proposal:
 - [x] Create alert → evaluate all — probado en Phase 3
 - [x] Create thesis → close → outcome comparison — probado en Phase 3
 - [x] `docker compose up` + LangSmith trace — probado en Phase 7/8
+- [x] `PHOENIX_ENABLED=true` + Arize Phoenix UI en `http://localhost:6006` — trazas de LangGraph visibles
 
 ## Tests
 
-- **243 tests** en el último checkpoint (Phase 7), todos pasando
+- **302 tests** en el último checkpoint, todos pasando
 - Tests adicionales de Phase 8: validación de manifiestos K8s
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
 
@@ -61,3 +62,124 @@ Cada criterio de éxito del proposal:
 - Fase 6: LLM + UI ✅
 - Fase 7: Observability ✅
 - Fase 8: Deployment + Docs ✅
+
+---
+
+## Checklist de cierre de entrega final
+
+Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
+
+| Punto | Tema | Estado | Evidencia | Observaciones |
+|-------|------|--------|-----------|---------------|
+| 1 | Bug de routing | Completado | `agente/nodes.py` | Se quitó `"diferencia entre"` de las keywords de `educativa` para evitar empate con `comparacion`. 302 tests pasan, 0 fallas. |
+| 2 | Arize | Completado | `observabilidad/arize_config.py`, `api/main.py`, `agente/nodes.py`, `config/settings.py` | Se integró Arize Phoenix como collector in-process. Está deshabilitado por default (`PHOENIX_ENABLED=false`); al habilitarlo se instrumenta LangChain/LangGraph y se agregan spans manuales en los nodos del agente. |
+| 3 | Métricas extendidas | Completado | `observabilidad/metrics.py`, `agente/nodes.py`, `agente/state.py`, `config/settings.py` | Nuevas métricas de latencia p95, tokens, costo y `hallucination_rate`. El token usage real se propaga desde `_call_llm` hacia `AgentState`, métricas y LangSmith. |
+| 4 | PVCs de Kubernetes | Completado | `despliegue/kubernetes/pvc-data.yaml`, `despliegue/kubernetes/pvc-storage.yaml`, `despliegue/kubernetes/pvc-chroma.yaml`, `despliegue/README.md` | Tres claims creados: `invertranca-data-pvc` (5Gi), `invertranca-storage-pvc` (5Gi), `invertranca-chroma-pvc` (10Gi). |
+| 5 | Serverless | Completado | `despliegue/serverless/cloud-run/` | Se eligió Google Cloud Run sobre AWS Lambda por contenedores FastAPI/Chainlit, timeouts más largos y sin adaptadores. |
+
+### Detalle por punto
+
+#### Punto 1 — Bug de routing
+
+- **Estado:** Completado.
+- **Evidencia:** `agente/nodes.py`.
+- **Cambio:** La keyword `"diferencia entre"` se eliminó del listado de palabras clave de la intención `educativa` porque hacía que preguntas comparativas empataran entre `educativa` y `comparacion`.
+- **Resultado:** El router ahora distingue correctamente ambas intenciones y la suite de tests llega a 302 tests pasando con 0 fallas.
+
+#### Punto 2 — Arize
+
+- **Estado:** Completado.
+- **Evidencia:** `observabilidad/arize_config.py`, `observabilidad/__init__.py`, `api/main.py`, `agente/nodes.py`, `config/settings.py`, `pyproject.toml`, `.env.example`, `docker-compose.yml`, `despliegue/docker/docker-compose.yml`, `README.md`.
+- **Cambios realizados:**
+  - Se agregaron las dependencias `arize-phoenix>=4.0.0` y `openinference-instrumentation-langchain>=0.1.0`.
+  - Se creó `observabilidad/arize_config.py` con `setup_arize()`, `is_arize_enabled()` y `trace_span()`.
+  - Se inicializa Phoenix en el `lifespan` de FastAPI después de LangSmith.
+  - Se instrumentan automáticamente las llamadas de LangChain/LangGraph.
+  - Se agregaron spans manuales en `router_node`, `retrieve_node`, `generate_node` y `evidence_gate_node`.
+  - Se expuso `GET /phoenix` como redirect a la UI y se incluyó el estado de Arize en `GET /health`.
+  - Se expuso el puerto `${PHOENIX_PORT:-6006}` en los archivos `docker-compose.yml`.
+  - Se documentó en `README.md` y `docs/entrega.md`.
+- **Comportamiento por default:** `PHOENIX_ENABLED=false`, por lo que no impacta el arranque ni consume recursos si no se usa.
+
+#### Punto 3 — Métricas extendidas
+
+- **Estado:** Completado.
+- **Evidencia:** `observabilidad/metrics.py`, `agente/nodes.py`, `agente/state.py`, `config/settings.py`, `observabilidad/langsmith_config.py`.
+- **Nuevas métricas en `/metrics`:**
+  - `hallucination_rate`
+  - `p95_response_time_ms`
+  - `total_tokens`
+  - `avg_tokens_per_request`
+  - `total_cost`
+  - `avg_cost_per_request`
+- **Propagación de tokens:** `_call_llm` recibe el uso real de tokens desde la respuesta del proveedor, lo guarda en `AgentState`, lo envía a LangSmith y al finalizar la request `record_request` actualiza los contadores de métricas.
+- **Costo:** `LLM_COST_PER_1M_TOKENS` en `config/settings.py` permite estimar el costo por request.
+
+#### Punto 4 — PVCs de Kubernetes
+
+- **Estado:** Completado.
+- **Evidencia:** `despliegue/kubernetes/pvc-data.yaml`, `despliegue/kubernetes/pvc-storage.yaml`, `despliegue/kubernetes/pvc-chroma.yaml`, `despliegue/README.md`.
+- **Claims creados:**
+  - `invertranca-data-pvc` — 5Gi para SQLite y PDFs.
+  - `invertranca-storage-pvc` — 5Gi para audit logs y archivos subidos.
+  - `invertranca-chroma-pvc` — 10Gi para datos vectoriales de ChromaDB.
+- **Documentación:** `despliegue/README.md` incluye el paso de aplicar los PVCs antes de desplegar API y ChromaDB.
+
+#### Punto 5 — Serverless
+
+- **Estado:** Completado.
+- **Evidencia:** `despliegue/serverless/cloud-run/api-service.yaml`, `despliegue/serverless/cloud-run/ui-service.yaml`, `despliegue/serverless/cloud-run/README.md`, `despliegue/README.md`.
+- **Elección:** Google Cloud Run.
+- **Razones para elegir Cloud Run sobre AWS Lambda:**
+  - FastAPI y Chainlit ya corren en contenedores; no hay que reescribir handlers.
+  - Cloud Run soporta timeouts más largos (hasta 5 minutos en la configuración actual).
+  - No requiere adaptadores ni ajustes al modelo de invocación serverless de Lambda.
+- **Limitación:** ChromaDB debe hospedarse externamente (Chroma Cloud, vector DB administrada o una instancia persistente aparte), ya que Cloud Run no ofrece volúmenes locales persistentes.
+
+---
+
+## Estado final del MVP
+
+El proyecto InverTranca AI cumple con los requisitos de entrega del curso de AI Engineering. La revisión final se completó exitosamente:
+
+- **Tests:** 302 passed, 1 skipped, 1 warning.
+- **Docker Compose:** los 3 servicios (`api`, `ui`, `chromadb`) levantan healthy.
+- **Health check:** SQLite, ChromaDB, LangSmith y Arize reportan estado correcto.
+- **Endpoints validados:** `/health`, `/metrics`, `/chat`, `/portfolio/upload`.
+- **Flujos probados:**
+  - Pregunta educativa con RAG y citas (`¿Qué es una caución?`).
+  - Análisis de cartera con posiciones netas, top 5, desglose por clase de activo y advertencia de concentración.
+- **Documentación:** README principal, arquitectura, guía personal y deployment README actualizados.
+
+### Cómo ejecutar el proyecto
+
+```bash
+cd /home/rjr/laboratorio/proyectos/invertranca-ai
+cp .env.example .env
+# Completar OPENAI_API_KEY y opcionalmente GEMINI_API_KEY / LANGSMITH_API_KEY
+docker compose up -d --build
+```
+
+Verificar:
+
+```bash
+curl http://localhost:8000/health
+```
+
+Abrir la UI:
+
+```bash
+http://localhost:8501
+```
+
+### Observabilidad
+
+- **LangSmith:** habilitar con `LANGSMITH_API_KEY` y `LANGCHAIN_TRACING_V2=true`.
+- **Arize Phoenix:** habilitar con `PHOENIX_ENABLED=true`; UI en `http://localhost:6006`.
+- **Métricas:** `GET /metrics` expone latencia, tokens, costo y `hallucination_rate`.
+
+### Pendientes conocidos futuros
+
+- El warning de Starlette/httpx es cosmético y no afecta funcionalidad.
+- El análisis de cartera usa posiciones netas calculadas desde el Excel de "Cuenta Corriente"; para una tenencia exacta al día de hoy conviene usar un archivo de posición actual del broker.
+- Cloud Run requiere ChromaDB hospedado externamente; no es un despliegue full local.

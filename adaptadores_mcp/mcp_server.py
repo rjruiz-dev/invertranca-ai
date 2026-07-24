@@ -49,6 +49,11 @@ _TOOLS: list[dict[str, Any]] = [
         "inputSchema": schemas.AlertInput.model_json_schema(),
     },
     {
+        "name": "evaluate_alerts",
+        "description": "Evaluate all active price alerts against the latest cached quotes and mark triggered alerts.",
+        "inputSchema": schemas.AlertEvaluateInput.model_json_schema(),
+    },
+    {
         "name": "create_thesis",
         "description": "Create an investment thesis record (bullish/bearish/neutral) with target price and rationale.",
         "inputSchema": schemas.ThesisInput.model_json_schema(),
@@ -79,6 +84,7 @@ _DISPATCH: dict[str, Any] = {
     "calculate_portfolio_allocation": portfolio.calculate_portfolio_allocation,
     "analyze_concentration": portfolio.analyze_concentration,
     "create_alert": alerts.create_alert,
+    "evaluate_alerts": alerts.evaluate_alerts,
     "create_thesis": thesis.create_thesis,
     "close_thesis": thesis.close_thesis,
     "list_theses": thesis.list_theses,
@@ -110,6 +116,7 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         "calculate_portfolio_allocation": schemas.PortfolioInput,
         "analyze_concentration": schemas.ConcentrationInput,
         "create_alert": schemas.AlertInput,
+        "evaluate_alerts": schemas.AlertEvaluateInput,
         "create_thesis": schemas.ThesisInput,
         "close_thesis": schemas.CloseThesisInput,
         "list_theses": schemas.ListThesisInput,

@@ -167,7 +167,8 @@ async def handle_message(message: cl.Message) -> None:
     if message.elements:
         for element in message.elements:
             if hasattr(element, "path") and element.path:
-                await _upload_portfolio_file(element.path)
+                original_name = getattr(element, "name", None) or Path(element.path).name
+                await _upload_portfolio_file(element.path, original_name)
 
     if not user_text:
         await cl.Message(content="Escribí un mensaje o seleccioná una acción rápida.").send()
@@ -222,14 +223,22 @@ async def handle_message(message: cl.Message) -> None:
         await msg.update()
 
 
-async def _upload_portfolio_file(file_path: str) -> None:
-    """Upload an Excel/CSV file to the FastAPI portfolio endpoint."""
+async def _upload_portfolio_file(file_path: str, original_name: str | None = None) -> None:
+    """Upload an Excel/CSV file to the FastAPI portfolio endpoint.
+
+    Args:
+        file_path: Local temporary path provided by Chainlit.
+        original_name: Original filename from the user's file; used for
+            extension validation and for the multipart filename.
+    """
     path = Path(file_path)
+    display_name = original_name or path.name
+
     if not path.exists():
-        await cl.Message(content=f"❌ Archivo no encontrado: {path.name}").send()
+        await cl.Message(content=f"❌ Archivo no encontrado: {display_name}").send()
         return
 
-    suffix = path.suffix.lower()
+    suffix = Path(display_name).suffix.lower()
     if suffix not in (".xlsx", ".csv"):
         await cl.Message(content=f"❌ Solo acepto archivos Excel (.xlsx) o CSV.").send()
         return
@@ -237,7 +246,7 @@ async def _upload_portfolio_file(file_path: str) -> None:
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             with open(path, "rb") as f:
-                files = {"file": (path.name, f, "application/octet-stream")}
+                files = {"file": (display_name, f, "application/octet-stream")}
                 resp = await client.post(f"{API_BASE}/portfolio/upload", files=files)
             data = resp.json()
 

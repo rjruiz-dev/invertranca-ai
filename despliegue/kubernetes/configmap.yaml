@@ -30,6 +30,10 @@ data:
   LANGSMITH_PROJECT: "invertranca-ai"
   LANGCHAIN_TRACING_V2: "false"
 
+  # ── Arize Phoenix ─────────────────────────────────────────────────────────
+  PHOENIX_ENABLED: "false"
+  PHOENIX_PORT: "6006"
+
   # ── Token Control ───────────────────────────────────────────────────────
   MAX_RESPONSE_TOKENS: "512"
   MAX_HISTORY_MESSAGES: "6"

@@ -1,0 +1,46 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: invertranca-ui
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/timeout: "300s"
+    spec:
+      containerConcurrency: 80
+      containers:
+        - image: gcr.io/PROJECT_ID/invertranca-ui:latest
+          name: ui
+          ports:
+            - containerPort: 8501
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: PYTHONPATH
+              value: "/app"
+            # Point the UI to the API Cloud Run service.
+            - name: API_HOST
+              value: "invertranca-api-PROJECT_HASH-REGION.a.run.app"
+            - name: API_PORT
+              value: "443"
+            - name: CHAINLIT_HOST
+              value: "0.0.0.0"
+            - name: CHAINLIT_PORT
+              value: "8501"
+          resources:
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          startupProbe:
+            httpGet:
+              path: /
+              port: 8501
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 6
+  traffic:
+    - percent: 100
+      latestRevision: true

@@ -10,8 +10,9 @@ RUN apt-get update \
         build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml .
-RUN pip install --no-cache-dir --user . "uvicorn[standard]"
+COPY pyproject.toml README.md ./
+ENV PIP_DEFAULT_TIMEOUT=1000
+RUN pip install --no-cache-dir --timeout 1000 --retries 5 --user . "uvicorn[standard]"
 
 # ── Runtime stage: production image ────────────────────────────────────────
 FROM python:3.11-slim AS runtime
@@ -21,9 +22,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
-RUN groupadd --system appuser \
-    && useradd --system --gid appuser --create-home --home-dir /app appuser
+# Create non-root user matching the host WSL user (UID/GID 1000) so bind mounts are writable.
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN groupadd --gid ${USER_GID} appuser \
+    && useradd --uid ${USER_UID} --gid appuser --create-home --home-dir /home/appuser appuser
 
 # Copy installed packages from builder
 COPY --from=builder /root/.local /home/appuser/.local
@@ -32,9 +35,9 @@ COPY --from=builder /root/.local /home/appuser/.local
 WORKDIR /app
 COPY --chown=appuser:appuser . .
 
-# Create runtime directories with correct ownership
-RUN mkdir -p /app/data /app/storage \
-    && chown -R appuser:appuser /app/data /app/storage
+# Create runtime directories with correct ownership and cache dir for HuggingFace models.
+RUN mkdir -p /app/data /app/storage /home/appuser/.cache \
+    && chown -R appuser:appuser /app /app/data /app/storage /home/appuser/.cache
 
 # Switch to non-root user
 USER appuser

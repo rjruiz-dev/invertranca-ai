@@ -31,6 +31,11 @@ from observabilidad.langsmith_config import (
     is_langsmith_enabled,
     setup_langsmith,
 )
+from observabilidad.arize_config import (
+    is_arize_enabled,
+    setup_arize,
+    trace_span,
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -251,6 +256,16 @@ class TestMetrics:
         assert snap["total_requests"] == 2
         assert snap["avg_response_time_ms"] == 225.0
 
+    def test_record_request_tracks_tokens_and_cost(self):
+        record_request(intent="educativa", response_time_ms=100.0, token_usage=1000)
+        record_request(intent="activo", response_time_ms=200.0, token_usage=500, cost_per_run=0.05)
+
+        snap = metrics_snapshot()
+        assert snap["total_tokens"] == 1500
+        assert snap["avg_tokens_per_request"] == 750.0
+        assert snap["total_cost"] == 0.05
+        assert snap["avg_cost_per_request"] == 0.025
+
     def test_record_request_tracks_intent_distribution(self):
         record_request(intent="educativa")
         record_request(intent="educativa")
@@ -281,21 +296,31 @@ class TestMetrics:
         assert set(snap.keys()) == {
             "total_requests",
             "avg_response_time_ms",
+            "p95_response_time_ms",
             "requests_by_intent",
             "evidence_gate_failures",
             "tool_call_errors",
+            "hallucination_rate",
+            "total_tokens",
+            "avg_tokens_per_request",
+            "total_cost",
+            "avg_cost_per_request",
         }
 
     def test_reset_zeroes_all_counters(self):
-        record_request(intent="educativa", response_time_ms=100.0)
+        record_request(intent="educativa", response_time_ms=100.0, token_usage=1000, cost_per_run=0.01)
         reset_metrics()
 
         snap = metrics_snapshot()
         assert snap["total_requests"] == 0
         assert snap["avg_response_time_ms"] == 0.0
+        assert snap["p95_response_time_ms"] == 0.0
         assert snap["evidence_gate_failures"] == 0
         assert snap["tool_call_errors"] == 0
         assert snap["requests_by_intent"] == {}
+        assert snap["total_tokens"] == 0
+        assert snap["total_cost"] == 0.0
+        assert snap["hallucination_rate"] == 0.0
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -404,6 +429,101 @@ class TestMetricsEndpoint:
         data = response.json()["data"]
         assert "total_requests" in data
         assert "avg_response_time_ms" in data
+        assert "p95_response_time_ms" in data
         assert "requests_by_intent" in data
         assert "evidence_gate_failures" in data
         assert "tool_call_errors" in data
+        assert "hallucination_rate" in data
+        assert "total_tokens" in data
+        assert "avg_tokens_per_request" in data
+        assert "total_cost" in data
+        assert "avg_cost_per_request" in data
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Arize Phoenix tests
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestArizeConfig:
+    """Arize Phoenix collector and span helpers."""
+
+    @pytest.fixture
+    def client(self):
+        """FastAPI TestClient wired to the real app."""
+        from fastapi.testclient import TestClient
+        from api.main import app
+        reset_metrics()
+        return TestClient(app)
+
+    def test_setup_disabled_when_phoenix_enabled_is_false(self, monkeypatch):
+        """setup_arize returns False when PHOENIX_ENABLED=false."""
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", False)
+
+        result = setup_arize()
+
+        assert result is False
+
+    def test_setup_enabled_when_phoenix_enabled_is_true(self, monkeypatch):
+        """setup_arize returns True and instruments LangChain when enabled."""
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", True)
+        monkeypatch.setattr("config.settings.settings.PHOENIX_PORT", 6006)
+
+        mock_register = MagicMock()
+        mock_tracer_provider = MagicMock()
+        mock_register.return_value = mock_tracer_provider
+
+        mock_instrumentor = MagicMock()
+
+        fake_phoenix = MagicMock()
+        fake_phoenix.otel.register = mock_register
+
+        fake_openinference = MagicMock()
+        fake_openinference.instrumentation.langchain.LangChainInstrumentor = mock_instrumentor
+
+        modules = {
+            "phoenix": fake_phoenix,
+            "phoenix.otel": fake_phoenix.otel,
+            "openinference": fake_openinference,
+            "openinference.instrumentation": fake_openinference.instrumentation,
+            "openinference.instrumentation.langchain": fake_openinference.instrumentation.langchain,
+        }
+
+        with patch.dict("sys.modules", modules, clear=False):
+            result = setup_arize()
+
+        assert result is True
+        mock_register.assert_called_once()
+        mock_instrumentor.return_value.instrument.assert_called_once_with(tracer_provider=mock_tracer_provider)
+
+    def test_is_arize_enabled_false_when_disabled(self, monkeypatch):
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", False)
+        assert is_arize_enabled() is False
+
+    def test_is_arize_enabled_true_when_enabled(self, monkeypatch):
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", True)
+        assert is_arize_enabled() is True
+
+    def test_trace_span_noop_when_disabled(self, monkeypatch):
+        """trace_span is a transparent pass-through when Phoenix is disabled."""
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", False)
+
+        with trace_span("test_span", {"key": "value"}) as span:
+            assert span is None
+
+    def test_health_includes_arize_status(self, client, monkeypatch):
+        """GET /health reports the arize check."""
+        monkeypatch.setattr("config.settings.settings.PHOENIX_ENABLED", False)
+        monkeypatch.setattr("config.settings.settings.CHROMA_HOST", "localhost")
+        monkeypatch.setattr("config.settings.settings.CHROMA_PORT", 8002)
+
+        with patch("chromadb.HttpClient") as mock_http:
+            mock_instance = MagicMock()
+            mock_instance.heartbeat.return_value = None
+            mock_http.return_value = mock_instance
+
+            response = client.get("/health")
+
+        data = response.json()
+        assert "arize" in data["checks"]
+        assert data["checks"]["arize"] in ("configured", "disabled")

@@ -28,6 +28,7 @@ from agente.graph_builder import build_graph
 from agente.nodes import (
     _extract_entities,
     _rule_router,
+    _summarise_tool_data,
     ask_missing_node,
     evidence_gate_node,
     generate_node,
@@ -93,6 +94,7 @@ class TestAgentState:
         assert state["intent"] is None
         assert state["retry_count"] == 0
         assert state["evidence_passed"] is False
+        assert state["token_usage"] == 0
         assert state["run_id"]  # non-empty UUID
 
     def test_messages_not_in_fresh(self):
@@ -217,6 +219,7 @@ class TestGenerateNode:
         state["retrieved_docs"] = []
         update = generate_node(state)
         assert "draft_answer" in update
+        assert "token_usage" in update
 
     def test_tool_results_formatted(self):
         state = _stub_state("Analizá META", intent="activo")
@@ -224,6 +227,57 @@ class TestGenerateNode:
         state["extracted_entities"] = {"ticker": "META"}
         update = generate_node(state)
         assert "META" in update["draft_answer"]
+        assert "token_usage" in update
+
+
+class TestSummariseToolData:
+    """``_summarise_tool_data`` exposes real portfolio values, not generic counts."""
+
+    def test_dict_shows_top_entries_sorted(self):
+        data = {
+            "by_ticker": {"VARIAS": 8.5, "S30S5": 12.1, "S15G5": 15.2, "OTHER": 3.0},
+            "by_asset_class": {"bond": 62.3, "cedear": 25.1, "unknown": 12.6},
+        }
+        summary = _summarise_tool_data(data)
+        assert "S15G5 15.2" in summary
+        assert "S30S5 12.1" in summary
+        assert "VARIAS 8.5" in summary
+        assert "bond 62.3" in summary
+        assert "<resumen omitido>" not in summary
+
+    def test_list_of_dicts_shows_ticker_monto_pct(self):
+        data = {
+            "top_5": [
+                {"ticker": "S15G5", "monto": 16450123.0, "pct": 15.2},
+                {"ticker": "S30S5", "monto": 13120456.0, "pct": 12.1},
+            ]
+        }
+        summary = _summarise_tool_data(data)
+        assert "S15G5 $16,450,123 (15.2%)" in summary
+        assert "S30S5 $13,120,456 (12.1%)" in summary
+
+    def test_simple_list_shows_items(self):
+        data = {"flags": ["S15G5 supera el 20%", "S30S5 supera el 20%"]}
+        summary = _summarise_tool_data(data)
+        assert "S15G5 supera el 20%" in summary
+        assert "S30S5 supera el 20%" in summary
+        assert "[2 elementos]" not in summary
+
+    def test_simple_values_preserved(self):
+        data = {"total": 12345.67, "count": 42, "currency": "USD"}
+        summary = _summarise_tool_data(data)
+        assert "total: 12345.67" in summary
+        assert "count: 42" in summary
+        assert "currency: USD" in summary
+
+    def test_large_dict_truncated_to_top_ten(self):
+        data = {"by_ticker": {f"T{i}": i for i in range(1, 25)}}
+        summary = _summarise_tool_data(data)
+        # Top 10 are shown, no T1-T14 (lowest values) should appear
+        assert "T24" in summary
+        assert "T15" in summary
+        assert "T14" not in summary
+        assert summary.count(",") == 9  # 10 items = 9 separators
 
 
 class TestEvidenceGateNode:

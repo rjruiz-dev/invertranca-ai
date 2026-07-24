@@ -5,51 +5,52 @@ context: |
   InverTranca AI — AI-powered financial analysis and education assistant for
   Argentine investors. RAG over private investment course PDFs, market data
   tools, portfolio analysis, and LangGraph agentic flows.
-  Stack: Python 3.10.x (host), FastAPI, LangChain + LangGraph, Chainlit,
-  ChromaDB, SQLite, yfinance/pandas, Docker + docker-compose, K8s manifests,
-  LangSmith.
+  Stack: Python 3.11, FastAPI, LangChain + LangGraph, Chainlit, ChromaDB,
+  SQLite, yfinance/pandas, Docker + docker-compose, Kubernetes manifests,
+  Google Cloud Run serverless, LangSmith, JSON Lines audit logs.
   Architecture: Agent-based with RAG pipeline, conversational UI via Chainlit,
-  REST API via FastAPI.
+  REST API via FastAPI, metrics endpoint /metrics, evidence gate for citations.
 
 strict_tdd: false
 strict_tdd_reason: >
-  No test runner configured yet — project is blank. Install pytest to enable.
-  See testing-capabilities below for expected tooling.
+  TDD estricto no fue adoptado como regla de proyecto. La suite de tests
+  (pytest) está instalada y ejecuta 278 tests, pero el desarrollo se hizo con
+  tests de validación por fase en lugar de red-green-refactor obligatorio.
 
 testing:
   runner:
     framework: pytest
-    command: "pytest"
-    status: pending_install
+    command: "python3 -m pytest tests/ -q"
+    status: installed
   layers:
     unit:
-      available: false
+      available: true
       tool: pytest
-      note: Install pytest; expected default for Python/FastAPI projects.
+      note: Tests unitarios para tools, parsers, validadores, routers y nodos.
     integration:
-      available: false
+      available: true
       tool: httpx (FastAPI TestClient)
-      note: Install httpx; needed for FastAPI endpoint testing.
+      note: Tests de endpoints /chat, /health, /metrics, /portfolio/upload.
     e2e:
       available: false
       tool: null
-      note: Not yet scoped; Chainlit UI may need Playwright or similar.
+      note: UI Chainlit no tiene tests E2E automatizados; pendiente con Playwright.
   coverage:
-    available: false
-    command: "pytest --cov=./"
+    available: true
+    command: "python3 -m pytest tests/ --cov=./"
     tool: pytest-cov
-    note: Install pytest-cov.
+    note: pytest-cov instalado; threshold configurado en pyproject.toml.
   quality:
     linter:
-      available: false
+      available: true
       tool: ruff
       command: "ruff check ."
     type_checker:
-      available: false
+      available: true
       tool: mypy
       command: "mypy ."
     formatter:
-      available: false
+      available: true
       tool: ruff
       command: "ruff format ."
 
@@ -68,13 +69,14 @@ rules:
     - Group by phase, use hierarchical numbering
     - Keep tasks completable in one session
   apply:
-    - Follow existing code patterns
+    guidelines:
+      - Follow existing code patterns
     tdd: false
-    test_command: ""
+    test_command: "python3 -m pytest tests/ -q"
   verify:
-    test_command: "pytest"
+    test_command: "python3 -m pytest tests/ -q"
     build_command: "docker compose build"
-    coverage_threshold: 0
+    coverage_threshold: 70
   archive:
     - Warn before merging destructive deltas
 
