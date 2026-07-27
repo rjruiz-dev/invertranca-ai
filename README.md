@@ -37,7 +37,7 @@ Lo que funciona hoy:
 - **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
 - **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU.
 - **Seguimiento de datos faltantes**, **orquestación de herramientas**, **puerta de evidencia**, **persistencia de conversaciones**, **10 herramientas MCP**, **subida de portfolio**, **parser de Bullmarket**, **RBAC demo**.
-- **302 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks y todos los flujos previos intactos.
+- **343 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
 - **FastAPI** con `/health`, `/metrics`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
 ---
@@ -69,6 +69,68 @@ docker compose down
 ```
 
 > **Nota:** la primera vez descarga modelos de HuggingFace y construye las imágenes, así que puede tardar varios minutos.
+
+---
+
+## Probarlo sin los PDFs del curso
+
+El material del curso es pago, así que **no viaja en el repo**: `data/pdfs/`, `data/raw/`, `data/uploads/`, la base SQLite y ChromaDB están todos en `.gitignore`. Si clonás este proyecto, no recibís ningún PDF ni ninguna cartera.
+
+Para que puedas probarlo igual, el repo incluye **fixtures 100% sintéticos** (inventados, no derivados del material real) y un comando único que los carga:
+
+```bash
+python3 scripts/demo.py
+```
+
+Hace tres pasos, en orden:
+
+1. **Ingesta** los PDFs sintéticos de `tests/fixtures/pdfs/` en ChromaDB, usando el mismo pipeline real de ingestión.
+2. **Carga** un escenario de cartera desde `tests/fixtures/Cuenta_Corriente_Demo.xlsx` e imprime el análisis de asignación y concentración.
+3. **Corre un smoke test** contra el pipeline. Si tenés `OPENAI_API_KEY` configurada usa el agente completo; si no, cae automáticamente a búsqueda vectorial directa, que no necesita LLM. En ningún caso tira un traceback.
+
+Hay tres escenarios de cartera, cada uno pensado para mostrar un comportamiento distinto:
+
+| Escenario | Qué muestra |
+|---|---|
+| `mixta` *(default)* | Bonos ARS concentrados + pierna en USD. Dispara alerta de concentración y ejercita el camino multi-moneda. |
+| `bonos` | Concentración fuerte en bonos ARS (~93% en TX28/GD41/S17A6). |
+| `cedears` | Sobreexposición a CEDEARs (~99% en AAPL/MSFT/NVDA/GOOGL/MELI). |
+
+```bash
+python3 scripts/demo.py --scenario cedears
+python3 scripts/demo.py --skip-ingest --smoke-query "¿Qué es un CEDEAR?"
+python3 scripts/demo.py --vector-only          # fuerza el smoke test sin LLM
+```
+
+### ⚠️ Si ya tenés datos cargados, leé esto
+
+El demo escribe en la **misma** colección de ChromaDB y la **misma** base SQLite que usa la app, y la app es de un solo usuario. Eso significa que, sobre una instalación con datos reales:
+
+- El paso 2 **borra tu cartera actual** antes de insertar la del escenario (`insert_operaciones` elimina todas las filas del usuario).
+- El paso 1 deja los PDFs sintéticos **mezclados** con los documentos reales que tengas ingestados, y el RAG puede combinar ambos en una misma respuesta.
+
+Por eso el script **se niega a correr** cuando detecta datos existentes, sin escribir nada:
+
+```
+⚠️  Se detectaron datos existentes — no se escribió nada
+  • La cartera de user_id='demo' tiene 288 operaciones cargadas.
+     El Paso 2 las BORRA para insertar el escenario demo.
+
+Si entendés el efecto y querés continuar:
+  python3 scripts/demo.py --scenario mixta --force
+```
+
+Con `--force` continúa, pero **antes de escribir hace un backup** de la base en `data/invertranca.db-backup-<timestamp>` (excluido de git) y te imprime el comando para restaurarla.
+
+Para revertir la ingestión de los fixtures y dejar tu colección como estaba:
+
+```bash
+python3 scripts/demo.py --cleanup
+```
+
+Borra **solo** los chunks de los PDFs fixture — cualquier otro documento indexado queda intacto, y la cartera no se toca.
+
+En un clon nuevo ninguna de estas protecciones se activa: no hay cartera ni documentos que perder, así que el demo corre de una.
 
 ---
 
@@ -109,6 +171,20 @@ curl -s -X POST http://localhost:8000/chat \
 ```bash
 curl http://localhost:8000/metrics
 ```
+
+### 5. Ver qué temas podés preguntar
+
+Si no sabés qué preguntar, la interfaz tiene el comando **`/temas`**: abrí `http://localhost:8501`, escribí `/temas` y te muestra los temas disponibles agrupados por sección, como botones. Tocás uno y la consulta se envía sola.
+
+La lista no está escrita en ningún lado: se deriva de lo que realmente hay ingestado en ChromaDB, agrupado por la carpeta de origen de cada PDF. Si ingestás tus propios PDFs en subcarpetas, tus propias categorías aparecen solas.
+
+El mismo dato está disponible por API:
+
+```bash
+curl -s http://localhost:8000/library/topics
+```
+
+> Sobre una colección recién ingestada la primera llamada puede tardar, porque recorre la colección completa para juntar los temas. Si da timeout, esperá que termine la ingesta y reintentá.
 
 ---
 
@@ -220,10 +296,22 @@ invertranca-ai/
 ├── observabilidad/     # Trazas, métricas y audit log (Phase 7)
 ├── despliegue/         # Dockerfiles, docker-compose, K8s manifests, deployment README
 ├── ui/                 # Interfaz con Chainlit (Phase 6)
-├── data/               # SQLite y ChromaDB
-├── tests/              # Tests
-└── scripts/            # Scripts de utilidad, como ingestión de PDFs
+├── data/               # SQLite y ChromaDB (contenido excluido de git)
+├── tests/              # Tests + fixtures sintéticos para el demo
+└── scripts/            # Ingestión de PDFs y bootstrap del demo (demo.py)
 ```
+
+Los fixtures que hacen posible probar el proyecto sin el material del curso:
+
+```
+tests/fixtures/
+├── pdfs/sample-curso.pdf                       # PDF sintético, 10 páginas
+├── Cuenta_Corriente_Demo.xlsx                  # 3 escenarios de cartera
+├── generate_sample_curso_pdf.py                # regenerador del PDF
+└── generate_cuenta_corriente_demo_xlsx.py      # regenerador del Excel
+```
+
+Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures, editás el generador y lo corrés de nuevo en lugar de tocar un binario a mano.
 
 ---
 
@@ -237,7 +325,9 @@ invertranca-ai/
 
 ## Pendientes conocidos
 
-- Ninguno crítico. La subida de cartera ahora es idempotente por usuario.
+- Ninguno crítico. La subida de cartera es idempotente por usuario.
+- El demo y la app comparten colección de ChromaDB y base SQLite: no hay un entorno demo aislado. Está cubierto con guardas explícitas (`scripts/demo.py` se niega a correr sobre datos existentes, hace backup con `--force` y revierte con `--cleanup`), pero si algún día el proyecto pasa a ser multi-usuario, conviene separar los entornos de verdad.
+- `GET /library/topics` recorre la colección completa sin paginar. Con muchos documentos ingestados la primera llamada puede dar timeout.
 
 ---
 

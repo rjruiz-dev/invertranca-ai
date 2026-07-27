@@ -38,8 +38,9 @@ Cada criterio de éxito del proposal:
 
 ## Tests
 
-- **302 tests** en el último checkpoint, todos pasando
+- **343 tests** en el último checkpoint, todos pasando (1 skipped)
 - Tests adicionales de Phase 8: validación de manifiestos K8s
+- Tests del demo completo: endpoint `/library/topics`, agrupamiento de temas, y las guardas de `scripts/demo.py` (`tests/test_demo_script.py`)
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
 
 ## Limitaciones conocidas
@@ -47,8 +48,9 @@ Cada criterio de éxito del proposal:
 1. **yfinance rate limits**: las cotizaciones tienen cache en SQLite con TTL; si yfinance está caído, el sistema usa datos stale
 2. **Sin autenticación multi-usuario**: RBAC demo con `user_id="demo"`; no hay login real
 3. **K8s sin TLS/ingress**: los manifiestos son educativos; en producción necesitarían cert-manager, ingress controller
-4. **PDFs del curso no incluidos en el repo**: el usuario debe proveer sus propios PDFs y ejecutar `scripts/ingest_pdfs.py`
+4. **PDFs del curso no incluidos en el repo**: el material es pago y está excluido de git. Para probar sin él hay fixtures sintéticos y `scripts/demo.py` (ver README, "Probarlo sin los PDFs del curso"). Para usar material propio, `scripts/ingest_pdfs.py`
 5. **Embeddings dependen de API externa**: Gemini primary; si falla, cae a HuggingFace local
+6. **El demo comparte entorno con la app**: `scripts/demo.py` escribe en la misma colección de ChromaDB y la misma base SQLite que usa la app, porque un entorno aislado dejaría los datos del demo invisibles para la API y la UI. Mitigado con guardas explícitas: el script se niega a correr sobre datos existentes, hace backup de la base con `--force`, y revierte la ingestión con `--cleanup`
 
 ## Estado general del MVP
 
