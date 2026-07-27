@@ -211,6 +211,397 @@ class TestVectorStore:
         # similarity_search which returns an empty list
         assert isinstance(results, list)
 
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_list_sources_returns_distinct_sorted(self, mock_http: MagicMock) -> None:
+        """list_sources should dedupe and sort the ``source`` metadata values."""
+        from retrieval.vector_store import list_sources
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {
+            "metadatas": [
+                {"source": "modulo_2.pdf", "page": 1},
+                {"source": "modulo_1.pdf", "page": 1},
+                {"source": "modulo_1.pdf", "page": 2},
+                {"page": 3},  # missing "source" — must be ignored
+            ]
+        }
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        result = list_sources()
+
+        assert result == ["modulo_1.pdf", "modulo_2.pdf"]
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_list_sources_empty_collection_returns_empty_list(
+        self, mock_http: MagicMock
+    ) -> None:
+        """An empty (or nonexistent) collection returns an empty list, not an error."""
+        from retrieval.vector_store import list_sources
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {"metadatas": []}
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        assert list_sources() == []
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_count_chunks_by_source_tallies_per_source(
+        self, mock_http: MagicMock
+    ) -> None:
+        """count_chunks_by_source should tally chunks per source, ignoring bad metadata."""
+        from retrieval.vector_store import count_chunks_by_source
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {
+            "metadatas": [
+                {"source": "modulo_1.pdf", "page": 1},
+                {"source": "modulo_1.pdf", "page": 2},
+                {"source": "modulo_2.pdf", "page": 1},
+                {"page": 3},  # missing "source" — must be ignored
+                None,  # defensive: Chroma can return None entries
+            ]
+        }
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        assert count_chunks_by_source() == {"modulo_1.pdf": 2, "modulo_2.pdf": 1}
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_count_chunks_by_source_empty_collection(
+        self, mock_http: MagicMock
+    ) -> None:
+        """An empty collection yields an empty mapping, not an error."""
+        from retrieval.vector_store import count_chunks_by_source
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {"metadatas": []}
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        assert count_chunks_by_source() == {}
+
+    def test_delete_sources_empty_list_is_noop(self) -> None:
+        """Deleting an empty source list must not even open a connection."""
+        from retrieval.vector_store import delete_sources
+
+        # No HttpClient patch on purpose: if this tried to connect, the test
+        # would fail by attempting to reach a real server.
+        assert delete_sources([]) == 0
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_delete_sources_removes_only_named_sources(
+        self, mock_http: MagicMock
+    ) -> None:
+        """delete_sources deletes the ids of each named source and totals them."""
+        from retrieval.vector_store import delete_sources
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.side_effect = [
+            {"ids": ["a1", "a2"]},  # fixture_1.pdf
+            {"ids": ["b1"]},  # fixture_2.pdf
+        ]
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        deleted = delete_sources(["fixture_1.pdf", "fixture_2.pdf"])
+
+        assert deleted == 3
+        assert mock_collection.delete.call_count == 2
+        # Only the ids belonging to the named sources are deleted — never a
+        # blanket wipe of the collection.
+        assert mock_collection.delete.call_args_list[0].kwargs["ids"] == ["a1", "a2"]
+        assert mock_collection.delete.call_args_list[1].kwargs["ids"] == ["b1"]
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_metadata_reads_are_paginated(self, mock_http: MagicMock) -> None:
+        """Metadata scans must page, not pull the whole collection at once.
+
+        An unbounded collection.get() over a growing collection is what
+        caused a real ReadTimeout on GET /library/topics. This asserts each
+        request is bounded and that a full page is followed by another
+        request until a short page ends the scan.
+        """
+        from retrieval.vector_store import _METADATA_PAGE_SIZE, count_chunks_by_source
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        # First page full (triggers a second request), second page short.
+        mock_collection.get.side_effect = [
+            {"metadatas": [{"source": "a.pdf"}] * _METADATA_PAGE_SIZE},
+            {"metadatas": [{"source": "b.pdf"}]},
+        ]
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        counts = count_chunks_by_source()
+
+        assert counts == {"a.pdf": _METADATA_PAGE_SIZE, "b.pdf": 1}
+        assert mock_collection.get.call_count == 2
+        first, second = mock_collection.get.call_args_list
+        assert first.kwargs["limit"] == _METADATA_PAGE_SIZE
+        assert first.kwargs["offset"] == 0
+        assert second.kwargs["offset"] == _METADATA_PAGE_SIZE
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_delete_sources_reports_partial_deletion(
+        self, mock_http: MagicMock
+    ) -> None:
+        """A mid-loop failure must surface how much was already deleted.
+
+        Deletion is not atomic. Reporting a bare connection error would let
+        the user believe the collection was untouched when it was not.
+        """
+        from retrieval.vector_store import PartialDeletionError, delete_sources
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.side_effect = [
+            {"ids": ["a1", "a2"]},  # first source succeeds
+            ValueError("chroma exploded"),  # second source fails
+        ]
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        with pytest.raises(PartialDeletionError) as exc_info:
+            delete_sources(["first.pdf", "second.pdf"])
+
+        assert exc_info.value.deleted == 2
+        assert exc_info.value.failed_sources == ["second.pdf"]
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_metadata_reads_raise_when_chromadb_is_unreachable(
+        self, mock_http: MagicMock
+    ) -> None:
+        """An unreachable store must raise, never look like an empty one.
+
+        Returning [] / {} / 0 here would be indistinguishable from "the
+        collection is empty": GET /library/topics would answer ok=true with
+        no topics, and --cleanup would report success after doing nothing.
+        """
+        from retrieval.vector_store import (
+            count_chunks_by_source,
+            delete_sources,
+            list_sources,
+        )
+
+        mock_http.side_effect = ConnectionError("no server")
+
+        for call in (
+            list_sources,
+            count_chunks_by_source,
+            lambda: delete_sources(["fixture.pdf"]),
+        ):
+            with pytest.raises(ConnectionError):
+                call()
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_delete_sources_skips_sources_with_no_chunks(
+        self, mock_http: MagicMock
+    ) -> None:
+        """A source with nothing indexed is skipped without calling delete."""
+        from retrieval.vector_store import delete_sources
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {"ids": []}
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        assert delete_sources(["never_ingested.pdf"]) == 0
+        mock_collection.delete.assert_not_called()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Topic grouping (list_topics_grouped, _prettify_category, _category_key)
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TestTopicGrouping:
+    """Folder-based topic grouping used by ``GET /library/topics``.
+
+    ``_prettify_category`` is a pure, domain-agnostic string
+    transformation — tests here use synthetic folder names, never a
+    hardcoded course-specific category, to keep the logic provably
+    blind to the domain.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reset_singletons(self) -> None:
+        """Reset module-level client/collection singletons between tests."""
+        import retrieval.vector_store as vs
+
+        vs._client = None
+        vs._collection = None
+
+    @pytest.mark.parametrize(
+        ("folder_name", "expected"),
+        [
+            ("03-bonos-hard-dollar", "Bonos Hard Dollar"),  # numeric prefix + dashes
+            ("impuestos", "Impuestos"),  # no prefix, single word
+            ("primeros_instrumentos", "Primeros Instrumentos"),  # underscores
+            ("10-tips", "Tips"),  # two-digit prefix
+        ],
+    )
+    def test_prettify_category(self, folder_name: str, expected: str) -> None:
+        from retrieval.vector_store import _prettify_category
+
+        assert _prettify_category(folder_name) == expected
+
+    def test_category_key_uses_parent_folder(self) -> None:
+        from retrieval.vector_store import _category_key
+
+        assert (
+            _category_key("03-bonos-hard-dollar/03-01 - Intro.pdf")
+            == "03-bonos-hard-dollar"
+        )
+
+    def test_category_key_defaults_to_general_without_subfolder(self) -> None:
+        """Sources ingested directly in the root fall into "General"."""
+        from retrieval.vector_store import _category_key
+
+        assert _category_key("sample-curso.pdf") == "General"
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_list_topics_grouped_mixed_sources(self, mock_http: MagicMock) -> None:
+        """Sources with and without a subfolder group, order, and prettify correctly."""
+        from retrieval.vector_store import list_topics_grouped
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {
+            "metadatas": [
+                {"source": "03-bonos-hard-dollar/03-02 - Medidas.pdf"},
+                {"source": "03-bonos-hard-dollar/03-01 - Introducción.pdf"},
+                {"source": "01-iniciacion-bolsa/01-01 - Guía.pdf"},
+                {"source": "impuestos/08-01 - Glosario.pdf"},
+                {"source": "sample-curso.pdf"},
+            ]
+        }
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        result = list_topics_grouped()
+
+        assert result == [
+            {"category": "Iniciacion Bolsa", "topics": ["01-01 - Guía"]},
+            {
+                "category": "Bonos Hard Dollar",
+                "topics": ["03-01 - Introducción", "03-02 - Medidas"],
+            },
+            {"category": "Impuestos", "topics": ["08-01 - Glosario"]},
+            {"category": "General", "topics": ["sample-curso"]},
+        ]
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_list_topics_grouped_empty_collection_returns_empty_list(
+        self, mock_http: MagicMock
+    ) -> None:
+        from retrieval.vector_store import list_topics_grouped
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {"metadatas": []}
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        assert list_topics_grouped() == []
+
+
+# ──────────────────────────────────────────────────────────────────────
+# /library/topics endpoint tests
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TestLibraryTopicsEndpoint:
+    """FastAPI ``GET /library/topics`` contract.
+
+    Confirms the grouped topic list is derived from the real
+    ``list_topics_grouped`` helper (ChromaDB mocked) — never a hardcoded
+    demo topic/category list.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reset_singletons(self) -> None:
+        """Reset module-level client/collection singletons between tests."""
+        import retrieval.vector_store as vs
+
+        vs._client = None
+        vs._collection = None
+
+    @pytest.fixture
+    def client(self):
+        """FastAPI TestClient wired to the real app."""
+        from fastapi.testclient import TestClient
+        from api.main import app
+        return TestClient(app)
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_returns_topics_grouped_by_category(
+        self, mock_http: MagicMock, client
+    ) -> None:
+        """Ingested sources come back grouped by folder, ordered, prettified."""
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {
+            "metadatas": [
+                {"source": "03-bonos-hard-dollar/03-01 - Intro.pdf", "page": 1},
+                {"source": "impuestos/08-01 - Glosario.pdf", "page": 1},
+                {"source": "sample-curso.pdf", "page": 1},
+            ]
+        }
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        response = client.get("/library/topics")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True
+        assert body["data"]["categories"] == [
+            {"category": "Bonos Hard Dollar", "topics": ["03-01 - Intro"]},
+            {"category": "Impuestos", "topics": ["08-01 - Glosario"]},
+            {"category": "General", "topics": ["sample-curso"]},
+        ]
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_returns_empty_list_when_nothing_ingested(
+        self, mock_http: MagicMock, client
+    ) -> None:
+        """No ingested documents yields an empty categories list, not an error."""
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.get.return_value = {"metadatas": []}
+        mock_client.get_or_create_collection.return_value = mock_collection
+
+        response = client.get("/library/topics")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True
+        assert body["data"]["categories"] == []
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_degrades_gracefully_when_chromadb_unreachable(
+        self, mock_http: MagicMock, client
+    ) -> None:
+        """If ChromaDB is down, the endpoint reports ok=False, not a 500."""
+        mock_http.side_effect = ConnectionError("chromadb offline")
+
+        response = client.get("/library/topics")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is False
+        assert body["data"]["categories"] == []
+
 
 # ──────────────────────────────────────────────────────────────────────
 # Reranker tests

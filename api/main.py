@@ -5,6 +5,8 @@ La Fase 4 agrega el endpoint de subida de cartera.
 La Fase 5 agrega el endpoint /chat del agente.
 La Fase 7 agrega trazas de LangSmith, auditoría de logs, /metrics y
 /health enriquecido (alcance de SQLite + ChromaDB).
+La Fase 3 del plan "demo completo" agrega /library/topics, que expone
+los temas (PDFs) ya ingestados en ChromaDB para que la UI los liste.
 """
 
 import logging
@@ -175,6 +177,36 @@ def phoenix_redirect(request: Request) -> RedirectResponse:
     """Redirige a la UI de Arize Phoenix que corre junto a la API."""
     host = request.headers.get("host", "localhost").rsplit(":", 1)[0]
     return RedirectResponse(url=f"http://{host}:{settings.PHOENIX_PORT}")
+
+
+# ── /library/topics (demo completo — Fase 3) ────────────────────────────────
+
+
+@app.get("/library/topics")
+def library_topics() -> JSONResponse:
+    """Devuelve los temas disponibles para preguntar en el curso, agrupados.
+
+    La lista se deriva dinámicamente de los ``source`` distintos ya
+    ingestados en ChromaDB, agrupados por su carpeta de origen (un grupo
+    por subcarpeta ingerida) — no hay ninguna lista fija de temas ni de
+    categorías del demo. Si un dev ingesta sus propios PDFs de otro
+    dominio, este endpoint refleja esas carpetas y archivos tal cual.
+    """
+    from retrieval.vector_store import list_topics_grouped
+
+    try:
+        categories = list_topics_grouped()
+    except Exception as exc:
+        logger.exception("/library/topics — error listando sources de ChromaDB")
+        return JSONResponse(
+            content={"ok": False, "data": {"categories": []}, "error": str(exc)},
+            status_code=200,
+        )
+
+    return JSONResponse(
+        content={"ok": True, "data": {"categories": categories}, "error": None},
+        status_code=200,
+    )
 
 
 # ── /portfolio/upload ─────────────────────────────────────────────────────

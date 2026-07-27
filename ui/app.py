@@ -35,6 +35,15 @@ _QUICK_ACTIONS: list[dict[str, Any]] = [
     {"label": "📎 Cargar contexto", "message": "Contexto: ", "description": "Agregá noticias o datos propios"},
 ]
 
+# ── /temas command definition ──────────────────────────────────────────────
+
+_TOPICS_COMMAND_ID = "Temas"
+_TOPICS_COMMAND = {
+    "id": _TOPICS_COMMAND_ID,
+    "icon": "book-open",
+    "description": "Ver temas disponibles para preguntar",
+}
+
 
 # ── sidebar elements ──────────────────────────────────────────────────────
 
@@ -79,6 +88,7 @@ async def _build_sidebar() -> None:
 @cl.on_chat_start
 async def start() -> None:
     """Build welcome screen with quick actions and sidebar."""
+    await cl.context.emitter.set_commands([_TOPICS_COMMAND])
     await _build_sidebar()
 
     # Quick action buttons
@@ -101,7 +111,8 @@ async def start() -> None:
             '- "¿Qué es una caución?"\n'
             '- "¿Cómo está distribuida mi cartera?"\n'
             '- "Creá una alerta para AAPL mayor a 200"\n\n'
-            "⬇️ **O usá los botones rápidos de abajo** ⬇️"
+            "⬇️ **O usá los botones rápidos de abajo** ⬇️\n\n"
+            "💡 Usá el comando `/temas` para ver qué documentos están cargados."
         ),
         actions=actions,
     )
@@ -140,6 +151,23 @@ async def on_quick_3(action: cl.Action) -> None:
     await _handle_quick_action(action, "Contexto: ")
 
 
+@cl.action_callback("topic_select")
+async def on_topic_select(action: cl.Action) -> None:
+    """Handle a click on one of the dynamic /temas topic buttons.
+
+    Unlike ``_handle_quick_action`` (used by the 4 generic quick actions,
+    which are intentionally incomplete prompts the user must finish), a
+    topic button already carries a complete, ready-to-send question — so
+    it goes straight to the agent instead of just prefilling the input.
+    """
+    payload = action.payload or {}
+    message = payload.get("message", "")
+    if not message:
+        return
+    await cl.Message(content=f"**{action.label}**").send()
+    await _ask_agent(message)
+
+
 async def _handle_quick_action(action: cl.Action, prefix: str) -> None:
     """Fill the input box with a prefilled message for the user to complete."""
     payload = action.payload or {}
@@ -149,6 +177,67 @@ async def _handle_quick_action(action: cl.Action, prefix: str) -> None:
     # The user can edit and send
     msg = cl.Message(content=message if message.endswith(" ") else f"{message} ")
     await msg.send()
+
+
+async def _handle_topics_command() -> None:
+    """Handle the /temas command: list topics grouped by category.
+
+    Calls GET /library/topics on the backend — the categories and topics
+    are fully dynamic (derived from the ingested PDFs' folder structure),
+    never hardcoded here in the UI. Renders one ``cl.Message`` per
+    category so its header stays visually attached to its own buttons,
+    instead of one giant flat block.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(f"{API_BASE}/library/topics")
+            data = resp.json()
+    except Exception as exc:
+        logger.exception("/temas — error consultando /library/topics")
+        await cl.Message(
+            content=f"❌ No pude consultar los temas disponibles: {exc}"
+        ).send()
+        return
+
+    categories: list[dict[str, Any]] = (
+        data.get("data", {}).get("categories", []) if data.get("ok") else []
+    )
+
+    if not categories:
+        await cl.Message(
+            content=(
+                "📭 **Todavía no hay documentos cargados.**\n\n"
+                "Corré uno de estos comandos para ingestar contenido:\n"
+                "- `python3 scripts/demo.py` (demo completo con fixtures de ejemplo)\n"
+                "- `python3 scripts/ingest_pdfs.py` (tus propios PDFs)"
+            )
+        ).send()
+        return
+
+    total_topics = sum(len(group.get("topics", [])) for group in categories)
+
+    await cl.Message(
+        content=(
+            f"📚 **Temas disponibles** ({total_topics}) en {len(categories)} "
+            "categorías. Hacé clic en uno o escribí tu propia pregunta."
+        )
+    ).send()
+
+    for group in categories:
+        category = group.get("category", "")
+        topics = group.get("topics", [])
+        actions = [
+            cl.Action(
+                name="topic_select",
+                payload={"message": f"Contame sobre {topic}"},
+                label=f"📖 {topic}",
+            )
+            for topic in topics
+        ]
+        await cl.Message(
+            content=f"### 📁 {category}",
+            actions=actions,
+        ).send()
 
 
 # ── file upload ───────────────────────────────────────────────────────────
@@ -161,6 +250,10 @@ async def handle_message(message: cl.Message) -> None:
     If the message has file attachments, upload them to /portfolio/upload
     first.  Otherwise, forward the text to /chat.
     """
+    if message.command == _TOPICS_COMMAND_ID:
+        await _handle_topics_command()
+        return
+
     user_text = message.content.strip() if message.content else ""
 
     # ── handle file uploads ────────────────────────────────────────────
@@ -174,7 +267,17 @@ async def handle_message(message: cl.Message) -> None:
         await cl.Message(content="Escribí un mensaje o seleccioná una acción rápida.").send()
         return
 
-    # ── send to backend agent ──────────────────────────────────────────
+    await _ask_agent(user_text)
+
+
+async def _ask_agent(user_text: str) -> None:
+    """Forward a (already complete) question to the backend agent and render the answer.
+
+    Shared by the normal chat flow (``handle_message``) and by UI shortcuts
+    that produce a ready-to-send question, like the ``/temas`` topic
+    buttons — those must not require the user to re-type or resend
+    anything.
+    """
     thread_id = cl.user_session.get("id", "default")
 
     # Build context from sidebar text input if available

@@ -14,7 +14,11 @@ venv/
 
 # ── Data / Runtime ──────────────────────────────────────────────────
 data/invertranca.db
+# Covers the WAL/SHM sidecars and the backups scripts/demo.py takes before
+# replacing a portfolio (named "<db>-backup-<timestamp>" precisely so they
+# fall under this rule — a real portfolio must never be committed).
 data/invertranca.db-*
+data/*.db-backup-*
 data/chroma_db/
 data/pdfs/
 data/raw/
