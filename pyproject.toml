@@ -73,6 +73,9 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 asyncio_mode = "auto"
 pythonpath = ["."]
+markers = [
+    "real_llm_call: opt out of the stubbed LLM to exercise agente.nodes._call_llm itself (must not perform network I/O)",
+]
 
 [tool.coverage.run]
 source = ["adaptadores_mcp", "agente", "api", "config", "observabilidad", "orquestacion", "portfolio", "ranking", "retrieval", "ui"]

@@ -55,6 +55,48 @@ def _stub_state(text: str = "", **overrides) -> AgentState:
     return base
 
 
+# Marks output as having come from the stubbed model. Production code never
+# emits this string, so asserting on it proves the generation path ran the
+# model rather than falling back — see the fixture below.
+LLM_STUB_PREFIX = "[stub-llm]"
+
+# Token count the stub reports. Any non-zero value works; a distinctive one
+# makes it obvious in a failure message where the number came from.
+LLM_STUB_TOKENS = 42
+
+
+@pytest.fixture(autouse=True)
+def stub_llm(request, monkeypatch):
+    """Replace ``agente.nodes._call_llm`` with a deterministic stand-in.
+
+    Without this, every test that invokes the graph or ``POST /chat``
+    reaches the real model: the suite made paid API calls on each run and
+    took over six minutes, with results that depended on what the model
+    happened to answer.
+
+    Worse, it passed either way. ``_call_llm`` returns the prompt verbatim
+    when the call fails or no key is configured, and the assertions here
+    look for substrings that the prompt already contains, so a completely
+    dead model produced a green suite. Running with no API key was 12x
+    faster and just as green.
+
+    The stub returns the prompt behind :data:`LLM_STUB_PREFIX`. Keeping the
+    prompt means the existing content assertions stay meaningful; the
+    prefix is what lets a test tell a generated answer from the fallback,
+    which nothing could do before.
+
+    Tests marked ``real_llm_call`` opt out to exercise the real function —
+    they must not perform network calls themselves.
+    """
+    if "real_llm_call" in request.keywords:
+        return
+
+    def _fake_call_llm(prompt: str, system: str = "", max_tokens: int | None = None):
+        return f"{LLM_STUB_PREFIX} {prompt}", LLM_STUB_TOKENS
+
+    monkeypatch.setattr("agente.nodes._call_llm", _fake_call_llm)
+
+
 @pytest.fixture
 def graph():
     """Return a compiled agent graph (in-memory checkpointer)."""
@@ -213,13 +255,44 @@ class TestAskMissingNode:
         assert update == {}
 
 
+def _doc(content: str = "Una caución es una operación de corto plazo.") -> "Document":
+    """Return a retrieved document with the metadata generate_node cites."""
+    from langchain_core.documents import Document
+
+    return Document(
+        page_content=content,
+        metadata={"source": "caución.pdf", "page": 3},
+    )
+
+
 class TestGenerateNode:
-    def test_educativa_produces_context(self):
+    def test_educativa_without_docs_does_not_generate(self):
+        """No retrieved documents means no generation at all.
+
+        ``generate_node`` only calls the model for educativa/comparacion
+        when ``retrieved_docs`` is non-empty (agente/nodes.py:431);
+        otherwise it short-circuits to a placeholder. This used to be
+        asserted as "produces context", which read as coverage of the
+        generation path while exercising none of it.
+        """
         state = _stub_state("¿Qué es una caución?", intent="educativa")
         state["retrieved_docs"] = []
+
         update = generate_node(state)
-        assert "draft_answer" in update
-        assert "token_usage" in update
+
+        assert update["draft_answer"] == "Procesado."
+        assert update["token_usage"] == 0
+
+    def test_educativa_with_docs_produces_context(self):
+        """With documents retrieved, the model runs and its output is used."""
+        state = _stub_state("¿Qué es una caución?", intent="educativa")
+        state["retrieved_docs"] = [_doc()]
+
+        update = generate_node(state)
+
+        assert LLM_STUB_PREFIX in update["draft_answer"]
+        assert "caución.pdf" in update["draft_answer"]  # context reached the prompt
+        assert update["token_usage"] == LLM_STUB_TOKENS
 
     def test_tool_results_formatted(self):
         state = _stub_state("Analizá META", intent="activo")
@@ -228,6 +301,70 @@ class TestGenerateNode:
         update = generate_node(state)
         assert "META" in update["draft_answer"]
         assert "token_usage" in update
+
+    def test_draft_comes_from_the_model_not_the_fallback(self):
+        """The draft must be model output, not the prompt echoed back.
+
+        ``_call_llm`` returns the prompt verbatim when the call fails, and
+        the content assertions above look for substrings the prompt already
+        contains — so they hold even when no generation happened. This is
+        the one that fails if the model is never reached.
+        """
+        state = _stub_state("¿Qué es una caución?", intent="educativa")
+        state["retrieved_docs"] = [_doc()]
+
+        update = generate_node(state)
+
+        assert LLM_STUB_PREFIX in update["draft_answer"]
+        assert update["token_usage"] == LLM_STUB_TOKENS
+
+    def test_token_usage_reflects_the_call(self):
+        """A fallback reports 0 tokens; a real generation reports its usage."""
+        state = _stub_state("Analizá META", intent="activo")
+        state["tool_results"] = [{"ok": True, "data": {"ticker": "META"}}]
+        state["extracted_entities"] = {"ticker": "META"}
+
+        update = generate_node(state)
+
+        assert update["token_usage"] > 0
+
+
+@pytest.mark.real_llm_call
+class TestCallLlmFallback:
+    """``_call_llm``'s degradation contract — previously untested.
+
+    The function returns the prompt verbatim with 0 tokens when it cannot
+    reach the model. That behaviour keeps the agent responsive, but it also
+    means the rest of the pipeline receives something answer-shaped that is
+    not an answer, which is how a dead model produced a green suite. Pin it
+    explicitly so the distinction is visible and cannot regress silently.
+
+    Neither test performs network I/O: the first returns before any client
+    is built, the second replaces the client factory with a raising stub.
+    """
+
+    def test_returns_prompt_when_no_api_key(self, monkeypatch):
+        from agente.nodes import _call_llm
+
+        monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+
+        text, tokens = _call_llm("¿Qué es una caución?")
+
+        assert text == "¿Qué es una caución?"
+        assert tokens == 0
+
+    def test_returns_prompt_when_the_call_raises(self, monkeypatch):
+        from agente.nodes import _call_llm
+
+        monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-not-real")
+        monkeypatch.setattr(
+            "agente.nodes._get_llm", MagicMock(side_effect=RuntimeError("api down"))
+        )
+
+        text, tokens = _call_llm("Analizá META")
+
+        assert text == "Analizá META"
+        assert tokens == 0
 
 
 class TestSummariseToolData:
