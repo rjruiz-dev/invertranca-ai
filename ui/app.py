@@ -199,9 +199,21 @@ async def _handle_topics_command() -> None:
         ).send()
         return
 
-    categories: list[dict[str, Any]] = (
-        data.get("data", {}).get("categories", []) if data.get("ok") else []
-    )
+    # A failed request and an empty library are different situations and
+    # must not be collapsed: telling someone to ingest documents when the
+    # backend is actually broken sends them to fix the wrong problem — and
+    # if they already ingested, the advice contradicts what they know.
+    if not data.get("ok"):
+        await cl.Message(
+            content=(
+                "❌ **No pude obtener los temas.**\n\n"
+                f"{data.get('error', 'Error desconocido')}\n\n"
+                "Los documentos que tengas cargados siguen ahí; falló la consulta."
+            )
+        ).send()
+        return
+
+    categories: list[dict[str, Any]] = data.get("data", {}).get("categories", [])
 
     if not categories:
         await cl.Message(
