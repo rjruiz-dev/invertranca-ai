@@ -1,6 +1,6 @@
 """Tests for the technical scenario generator."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -73,11 +73,58 @@ class TestMomentumLabel:
 
 
 class TestIsRagAvailable:
-    """RAG availability detection."""
+    """RAG availability detection.
+
+    ``is_rag_available()`` resolves its imports inside the function body,
+    so these patch the source modules (``retrieval.embedder`` /
+    ``retrieval.vector_store``) rather than a name bound at import time.
+
+    Patching ``is_rag_available`` itself — as an earlier version of this
+    test did — never executes the function under test: the assertion then
+    only proves the mock returns what it was told to. Worse, because the
+    patch did not apply to the name the test called, the real function ran
+    against whatever ChromaDB happened to be reachable, so the test passed
+    only while the service was DOWN and failed as soon as it was up.
+    """
+
+    @staticmethod
+    def _collection_with_count(count: int) -> MagicMock:
+        """Build a collection double whose underlying count is *count*."""
+        collection = MagicMock()
+        collection._collection.count.return_value = count
+        return collection
 
     def test_false_when_chromadb_unreachable(self) -> None:
-        with patch("orquestacion.scenarios.is_rag_available", return_value=False):
-            assert not is_rag_available()
+        """A vector store that cannot be reached means RAG is unavailable."""
+        with patch("retrieval.embedder.get_embedder", return_value=MagicMock()), patch(
+            "retrieval.vector_store.get_collection",
+            side_effect=ConnectionError("chromadb offline"),
+        ):
+            assert is_rag_available() is False
+
+    def test_false_when_no_embedding_provider(self) -> None:
+        """Without embeddings there is no retrieval either."""
+        with patch(
+            "retrieval.embedder.get_embedder",
+            side_effect=RuntimeError("no embedding provider configured"),
+        ):
+            assert is_rag_available() is False
+
+    def test_false_when_collection_is_empty(self) -> None:
+        """Reachable but empty: nothing has been ingested yet."""
+        with patch("retrieval.embedder.get_embedder", return_value=MagicMock()), patch(
+            "retrieval.vector_store.get_collection",
+            return_value=self._collection_with_count(0),
+        ):
+            assert is_rag_available() is False
+
+    def test_true_when_documents_are_indexed(self) -> None:
+        """The positive case the old test could never have caught."""
+        with patch("retrieval.embedder.get_embedder", return_value=MagicMock()), patch(
+            "retrieval.vector_store.get_collection",
+            return_value=self._collection_with_count(1300),
+        ):
+            assert is_rag_available() is True
 
 
 class TestGenerateScenarios:
