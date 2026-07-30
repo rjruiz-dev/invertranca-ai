@@ -38,7 +38,17 @@ class Settings(BaseSettings):
 
     # ── HuggingFace (embedding fallback) ─────────────────────────────────
     HF_TOKEN: str = ""
-    HF_EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # Modelo MULTILINGÜE a propósito. El anterior
+    # (`all-MiniLM-L6-v2`) está entrenado solo en inglés, y como este es el
+    # fallback que corre cuando no hay GEMINI_API_KEY, todo el RAG sobre
+    # documentos en español quedaba degradado: preguntar por "caución" no
+    # recuperaba el PDF de cauciones sino fragmentos sin relación. Este
+    # modelo cubre 50+ idiomas con el mismo tamaño y latencia.
+    #
+    # OJO: cambiar de modelo obliga a RE-INGESTAR. Los vectores guardados
+    # se generaron con el modelo anterior y no son comparables con los
+    # nuevos; mezclarlos degrada la búsqueda en silencio.
+    HF_EMBEDDING_MODEL: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
     # ── OpenCode Go (LLM primario — compatible con OpenAI) ───────────────
     OPENAI_API_KEY: str = ""

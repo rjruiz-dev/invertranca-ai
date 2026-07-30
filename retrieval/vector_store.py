@@ -19,6 +19,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from config.settings import settings
+from retrieval.embedder import active_embedding_model_id
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ def add_documents(docs: list[Document], embedder: Embeddings) -> int:
 
     # ── Add new chunks ────────────────────────────────────────────────
     ids = collection.add_documents(docs)
+    record_embedding_model()
     logger.info(
         "Added %d chunks to collection '%s'",
         len(ids),
@@ -162,6 +164,79 @@ def _get_native_collection():
     """
     client = _get_client()
     return client.get_or_create_collection(name=settings.CHROMA_COLLECTION)
+
+
+_MODEL_KEY = "embedding_model"
+
+
+def record_embedding_model() -> None:
+    """Stamp the collection with the model that produced its vectors.
+
+    Called after indexing. Lets :func:`embedding_model_mismatch` detect the
+    one failure in this pipeline that raises nothing and looks like a bad
+    answer: querying with a different model than the one that indexed.
+    """
+    model_id = active_embedding_model_id()
+    if not model_id:
+        return
+
+    try:
+        collection = _get_native_collection()
+        metadata = dict(collection.metadata or {})
+        if metadata.get(_MODEL_KEY) != model_id:
+            metadata[_MODEL_KEY] = model_id
+            collection.modify(metadata=metadata)
+            logger.info("Collection stamped with embedding model %s", model_id)
+    except Exception as exc:
+        # Nunca romper una ingesta exitosa por no poder anotar el modelo.
+        logger.warning("Could not record the embedding model: %s", exc)
+
+
+def reset_collection() -> None:
+    """Drop the collection so the next ingestion rebuilds it from scratch.
+
+    Needed when the embedding model changes: re-ingesting without this only
+    replaces the chunks of the PDFs processed again, leaving anything else
+    with vectors from the previous model in the same collection.
+    """
+    global _collection
+
+    client = _get_client()
+    try:
+        client.delete_collection(name=settings.CHROMA_COLLECTION)
+        logger.info("Deleted collection '%s'", settings.CHROMA_COLLECTION)
+    except Exception as exc:
+        logger.info(
+            "Collection '%s' could not be deleted (may not exist yet): %s",
+            settings.CHROMA_COLLECTION,
+            exc,
+        )
+
+    # El wrapper cacheado apunta a la colección borrada.
+    _collection = None
+
+
+def embedding_model_mismatch() -> tuple[str, str] | None:
+    """Return ``(indexed_with, querying_with)`` when they differ.
+
+    ``None`` means they agree, the collection predates the stamp, or the
+    check could not run — never a false alarm. Vectors from two models are
+    not comparable, so a mismatch means retrieval silently returns
+    unrelated passages: no exception, no empty result, just wrong answers.
+    """
+    current = active_embedding_model_id()
+    if not current:
+        return None
+
+    try:
+        collection = _get_native_collection()
+        indexed_with = (collection.metadata or {}).get(_MODEL_KEY)
+    except Exception:
+        return None
+
+    if indexed_with and indexed_with != current:
+        return indexed_with, current
+    return None
 
 
 def _iter_metadatas(collection) -> Iterator[dict]:

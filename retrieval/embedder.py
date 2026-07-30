@@ -18,6 +18,19 @@ logger = logging.getLogger(__name__)
 # Cache the successful embedder so we don't retry failures every time
 _embedder: Embeddings | None = None
 
+# Identifica el modelo que produjo los vectores en uso. Se guarda junto a la
+# colección para poder detectar que alguien cambió de modelo sin re-ingestar:
+# ese desajuste no da error, solo devuelve fragmentos sin relación.
+_active_model_id: str | None = None
+
+
+def active_embedding_model_id() -> str:
+    """Return an id of the embedding model currently resolved.
+
+    Empty string when no embedder has been created yet.
+    """
+    return _active_model_id or ""
+
 
 def get_embedder() -> Embeddings:
     """Return a configured embedding model.
@@ -25,7 +38,13 @@ def get_embedder() -> Embeddings:
     Resolution order:
 
     1. Gemini (``GEMINI_API_KEY`` required).
-    2. HuggingFace local model (``sentence-transformers/all-MiniLM-L6-v2``).
+    2. HuggingFace local model (``settings.HF_EMBEDDING_MODEL``), which must
+       stay multilingual — the corpus is in Spanish.
+
+    Both paths must produce vectors from the SAME model that indexed the
+    collection. Switching providers or models without re-ingesting leaves
+    queries and documents in different vector spaces, and retrieval returns
+    unrelated passages without any error surfacing.
 
     The result is cached in-process; subsequent calls return the same instance.
 
@@ -35,7 +54,7 @@ def get_embedder() -> Embeddings:
     Raises:
         RuntimeError: If neither provider can be configured.
     """
-    global _embedder
+    global _embedder, _active_model_id
     if _embedder is not None:
         return _embedder
 
@@ -54,6 +73,7 @@ def get_embedder() -> Embeddings:
             )
             # Smoke-test: embedding dimension should be 768
             _embedder.embed_query("smoke test")
+            _active_model_id = f"gemini:{settings.GEMINI_EMBEDDING_MODEL}"
             logger.info("Gemini embedder ready")
             return _embedder
         except Exception as exc:
@@ -79,6 +99,7 @@ def get_embedder() -> Embeddings:
         )
         # Warm up: load the model eagerly
         _embedder.embed_query("smoke test")
+        _active_model_id = f"huggingface:{settings.HF_EMBEDDING_MODEL}"
         logger.info("HuggingFace embedder ready")
         return _embedder
     except Exception as exc:

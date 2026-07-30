@@ -24,7 +24,10 @@ data:
   LLM_MAX_TOKENS: "1024"
   GEMINI_MODEL: "gemini-2.0-flash"
   GEMINI_EMBEDDING_MODEL: "models/gemini-embedding-001"
-  HF_EMBEDDING_MODEL: "sentence-transformers/all-MiniLM-L6-v2"
+  # Multilingüe a propósito: los documentos están en español y un modelo
+  # solo-inglés recupera fragmentos sin relación. Cambiarlo obliga a
+  # re-ingestar, porque los vectores guardados no son comparables.
+  HF_EMBEDDING_MODEL: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
   # ── LangSmith ───────────────────────────────────────────────────────────
   LANGSMITH_PROJECT: "invertranca-ai"

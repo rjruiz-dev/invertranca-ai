@@ -319,6 +319,87 @@ class TestVectorStore:
         assert mock_collection.delete.call_args_list[0].kwargs["ids"] == ["a1", "a2"]
         assert mock_collection.delete.call_args_list[1].kwargs["ids"] == ["b1"]
 
+    @patch("retrieval.vector_store.active_embedding_model_id")
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_mismatch_detected_when_model_changed(
+        self, mock_http: MagicMock, mock_model: MagicMock
+    ) -> None:
+        """Querying with a model other than the one that indexed must be caught.
+
+        Vectors from two models are not comparable, and nothing raises: the
+        search just returns unrelated passages. That is exactly how an
+        English-only fallback silently degraded retrieval over a Spanish
+        corpus, with no error anywhere.
+        """
+        from retrieval.vector_store import embedding_model_mismatch
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.metadata = {
+            "embedding_model": "huggingface:sentence-transformers/all-MiniLM-L6-v2"
+        }
+        mock_client.get_or_create_collection.return_value = mock_collection
+        mock_model.return_value = (
+            "huggingface:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        )
+
+        mismatch = embedding_model_mismatch()
+
+        assert mismatch is not None
+        indexed_with, querying_with = mismatch
+        assert "all-MiniLM-L6-v2" in indexed_with
+        assert "multilingual" in querying_with
+
+    @patch("retrieval.vector_store.active_embedding_model_id")
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_no_mismatch_when_models_agree(
+        self, mock_http: MagicMock, mock_model: MagicMock
+    ) -> None:
+        from retrieval.vector_store import embedding_model_mismatch
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.metadata = {"embedding_model": "gemini:models/gemini-embedding-001"}
+        mock_client.get_or_create_collection.return_value = mock_collection
+        mock_model.return_value = "gemini:models/gemini-embedding-001"
+
+        assert embedding_model_mismatch() is None
+
+    @patch("retrieval.vector_store.active_embedding_model_id")
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_collection_without_stamp_is_not_a_mismatch(
+        self, mock_http: MagicMock, mock_model: MagicMock
+    ) -> None:
+        """Collections indexed before the stamp must not raise false alarms."""
+        from retrieval.vector_store import embedding_model_mismatch
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        mock_collection = MagicMock()
+        mock_collection.metadata = {}
+        mock_client.get_or_create_collection.return_value = mock_collection
+        mock_model.return_value = "huggingface:whatever"
+
+        assert embedding_model_mismatch() is None
+
+    @patch("retrieval.vector_store.chromadb.HttpClient")
+    def test_reset_collection_drops_it_and_clears_the_cache(
+        self, mock_http: MagicMock
+    ) -> None:
+        """--reset must delete the collection, not just overwrite chunks."""
+        import retrieval.vector_store as vs
+
+        mock_client = MagicMock()
+        mock_http.return_value = mock_client
+        vs._collection = MagicMock()  # simula el wrapper cacheado
+
+        vs.reset_collection()
+
+        mock_client.delete_collection.assert_called_once()
+        assert vs._collection is None
+
     @patch("retrieval.vector_store.chromadb.HttpClient")
     def test_metadata_reads_are_paginated(self, mock_http: MagicMock) -> None:
         """Metadata scans must page, not pull the whole collection at once.

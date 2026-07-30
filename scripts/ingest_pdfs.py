@@ -55,6 +55,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override CHUNK_OVERLAP for this run",
     )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help=(
+            "Borra la colección antes de ingerir. Necesario al cambiar el modelo "
+            "de embeddings: los vectores viejos no son comparables con los nuevos"
+        ),
+    )
     return parser
 
 
@@ -67,6 +75,17 @@ def main() -> None:
     if not pdf_dir.is_dir():
         logger.error("PDF directory does not exist: %s", pdf_dir)
         sys.exit(1)
+
+    # ── Step 0: Reset (optional) ──────────────────────────────────────
+    # Reingerir sin borrar reemplaza los chunks de cada PDF que se vuelva a
+    # procesar, pero deja los de cualquier documento ausente con vectores
+    # del modelo anterior. Mezclados, la búsqueda degrada sin dar error.
+    if args.reset:
+        from retrieval.vector_store import reset_collection
+
+        logger.info("═══ Step 0: Resetting collection ═══")
+        reset_collection()
+        logger.info("Collection cleared — every document will be re-embedded.")
 
     # ── Step 1: Load ──────────────────────────────────────────────────
     logger.info("═══ Step 1: Loading PDFs from %s ═══", pdf_dir)
