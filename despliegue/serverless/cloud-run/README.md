@@ -74,14 +74,37 @@ image and Google handles scaling, HTTPS, and request routing.
    gcloud run services replace ui-service.yaml --region=$REGION
    ```
 
-4. **Allow unauthenticated access** (for demo purposes):
+4. **Grant access to yourself** (not to the world):
    ```bash
-   gcloud run services add-iam-policy-binding invertranca-api \
-     --member="allUsers" --role="roles/run.invoker" --region=$REGION
-
    gcloud run services add-iam-policy-binding invertranca-ui \
-     --member="allUsers" --role="roles/run.invoker" --region=$REGION
+     --member="user:YOUR_EMAIL" --role="roles/run.invoker" --region=$REGION
    ```
+
+   Then reach it with an identity token:
+   ```bash
+   curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+     "$(gcloud run services describe invertranca-ui --region=$REGION --format='value(status.url)')"
+   ```
+
+   > ### ⚠️ Do not bind `allUsers` on this service
+   >
+   > **No endpoint in this API authenticates** — there is no API key, no token
+   > check, no IAM at the application layer (see "Sin autenticación
+   > multi-usuario" in `docs/entrega.md`). A public invoker binding therefore
+   > exposes, to anyone who finds the URL:
+   >
+   > | Endpoint | What it gives away |
+   > |---|---|
+   > | `POST /chat` | **Your LLM budget.** Every request is billed to your key. |
+   > | `POST /portfolio/upload` | Replaces the demo user's portfolio — the app is single-user. |
+   > | `GET /library/topics` | The folder and file structure of the ingested course material. |
+   > | `GET /metrics` | Internal latency, token and cost figures. |
+   >
+   > If you accept that for a throwaway demo, the binding is
+   > `--member="allUsers" --role="roles/run.invoker"` and the ingress
+   > annotation in both manifests must change back to `all`. Prefer a short
+   > `gcloud run services proxy` session, or put real authentication in front
+   > of the API first.
 
 5. **Open the UI**:
    ```bash

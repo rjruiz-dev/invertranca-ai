@@ -3,7 +3,9 @@ kind: Service
 metadata:
   name: invertranca-ui
   annotations:
-    run.googleapis.com/ingress: all
+    # Restricted on purpose — see api-service.yaml. The UI fronts an API with
+    # no authentication, so exposing it publicly exposes everything behind it.
+    run.googleapis.com/ingress: internal-and-cloud-load-balancing
 spec:
   template:
     metadata:

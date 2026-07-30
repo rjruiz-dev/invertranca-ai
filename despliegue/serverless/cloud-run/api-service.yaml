@@ -3,7 +3,12 @@ kind: Service
 metadata:
   name: invertranca-api
   annotations:
-    run.googleapis.com/ingress: all
+    # Restricted on purpose. No endpoint in this API authenticates: /chat spends
+    # the owner's LLM budget, /portfolio/upload replaces the demo user's
+    # portfolio, and /library/topics lists the ingested course material. With
+    # "all" plus an allUsers invoker binding, every one of those is open to the
+    # internet. Widen this only together with real authentication.
+    run.googleapis.com/ingress: internal-and-cloud-load-balancing
 spec:
   template:
     metadata:
