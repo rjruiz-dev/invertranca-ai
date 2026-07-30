@@ -27,7 +27,7 @@ Y que siempre sepas de dónde sacó la respuesta.
 - **Conversa por una interfaz web o por API**, manteniendo el hilo entre mensajes.
 - **Registra todo lo que hace**: trazas en LangSmith y Arize Phoenix, un audit log local en JSON Lines y métricas de latencia, tokens, costo y tasa de alucinaciones.
 
-Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **421 tests** cubren todo eso.
+Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 11 herramientas MCP propias y Chainlit para la interfaz. **421 tests** cubren todo eso.
 
 El detalle de cómo está construido está en [`docs/arquitectura.md`](docs/arquitectura.md), y el mapeo contra los requisitos del curso en [`docs/entrega.md`](docs/entrega.md).
 
@@ -105,35 +105,9 @@ python3 scripts/demo.py --skip-ingest --smoke-query "¿Qué es un CEDEAR?"
 python3 scripts/demo.py --vector-only          # fuerza el smoke test sin LLM
 ```
 
-### ⚠️ Si ya tenés datos cargados, leé esto
-
-El demo escribe en la **misma** colección de ChromaDB y la **misma** base SQLite que usa la app, y la app es de un solo usuario. Eso significa que, sobre una instalación con datos reales:
-
-- El paso 2 **borra tu cartera actual** antes de insertar la del escenario (`insert_operaciones` elimina todas las filas del usuario).
-- El paso 1 deja los PDFs sintéticos **mezclados** con los documentos reales que tengas ingestados, y el RAG puede combinar ambos en una misma respuesta.
-
-Por eso el script **se niega a correr** cuando detecta datos existentes, sin escribir nada:
-
-```
-⚠️  Se detectaron datos existentes — no se escribió nada
-  • La cartera de user_id='demo' tiene 288 operaciones cargadas.
-     El Paso 2 las BORRA para insertar el escenario demo.
-
-Si entendés el efecto y querés continuar:
-  python3 scripts/demo.py --scenario mixta --force
-```
-
-Con `--force` continúa, pero **antes de escribir hace un backup** de la base en `data/invertranca.db-backup-<timestamp>` (excluido de git) y te imprime el comando para restaurarla.
-
-Para revertir la ingestión de los fixtures y dejar tu colección como estaba:
-
-```bash
-python3 scripts/demo.py --cleanup
-```
-
-Borra **solo** los chunks de los PDFs fixture — cualquier otro documento indexado queda intacto, y la cartera no se toca.
-
-En un clon nuevo ninguna de estas protecciones se activa: no hay cartera ni documentos que perder, así que el demo corre de una.
+> **⚠️ Si ya tenés datos cargados**, el demo **reemplaza tu cartera** y mezcla los PDFs de ejemplo con los tuyos: comparte la colección de ChromaDB y la base SQLite con la app. Por eso se niega a correr sobre datos existentes hasta que pases `--force`, y en ese caso hace un backup antes de escribir. Para revertir la ingesta de los fixtures: `python3 scripts/demo.py --cleanup`. El detalle está en [`docs/demo.md`](docs/demo.md).
+>
+> En un clon nuevo nada de esto se activa: no hay datos que perder y el demo corre de una.
 
 ---
 
@@ -289,37 +263,28 @@ Vos escribís en el chat (Chainlit)
 
 ---
 
-## Estructura del proyecto
+## Los módulos, y cómo ejecutar cada uno
 
-```
-invertranca-ai/
-├── api/                # Endpoints de FastAPI
-├── config/             # Configuración centralizada y logging
-├── portfolio/          # Subida, parseo y análisis de cartera (Phase 4)
-├── retrieval/          # Carga de PDFs y búsqueda vectorial (Phase 2)
-├── ranking/            # Re-ranker para priorizar mejores respuestas (Phase 2)
-├── orquestacion/       # Cadenas de LangChain
-├── agente/             # Agente cíclico con LangGraph (Phase 5)
-├── adaptadores_mcp/    # Herramientas financieras propias (Phase 3)
-├── observabilidad/     # Trazas, métricas y audit log (Phase 7)
-├── despliegue/         # Dockerfiles, docker-compose, K8s manifests, deployment README
-├── ui/                 # Interfaz con Chainlit (Phase 6)
-├── data/               # SQLite y ChromaDB (contenido excluido de git)
-├── tests/              # Tests + fixtures sintéticos para el demo
-└── scripts/            # Ingestión de PDFs y bootstrap del demo (demo.py)
-```
+Cada carpeta es un módulo independiente. Todos corren juntos con `docker compose up`, pero cada uno se puede ejercitar por separado — útil para entender qué hace, o para depurarlo sin levantar el resto.
 
-Los fixtures que hacen posible probar el proyecto sin documentos propios:
+Los comandos de abajo asumen el stack levantado. Antepuestos con `docker exec invertranca-api` corren dentro del contenedor; sin eso, necesitás las dependencias instaladas localmente.
 
-```
-tests/fixtures/
-├── pdfs/sample-curso.pdf                       # PDF sintético, 10 páginas
-├── Cuenta_Corriente_Demo.xlsx                  # 3 escenarios de cartera
-├── generate_sample_curso_pdf.py                # regenerador del PDF
-└── generate_cuenta_corriente_demo_xlsx.py      # regenerador del Excel
-```
+| Módulo | Qué resuelve | Cómo ejecutarlo por separado |
+|---|---|---|
+| **`retrieval/`** | Carga de PDFs, chunking, embeddings y búsqueda vectorial sobre ChromaDB | `python3 scripts/ingest_pdfs.py <dir> --verify "¿Qué es una caución?"` — ingesta y busca en un solo paso |
+| **`ranking/`** | Re-ranker que reordena los fragmentos recuperados y se queda con los mejores | `pytest tests/test_rag_pipeline.py -k Reranker` — ejercita `rerank(query, candidates, top_k)` |
+| **`orquestacion/`** | Cadenas de LangChain: escenarios técnicos y whitelist de CEDEARs | `pytest tests/test_scenarios.py` · en vivo: preguntá "Analizá META en diario" |
+| **`agente/`** | Agente cíclico LangGraph: 7 nodos, routing por intención, puerta de evidencia | `curl -s -X POST localhost:8000/chat -H "Content-Type: application/json" -d '{"message":"¿Qué es una caución?","thread_id":"t1","user_id":"demo"}'` · `pytest tests/test_agent.py` |
+| **`adaptadores_mcp/`** | 11 herramientas financieras bajo protocolo MCP, con validación de esquemas y RBAC | Servidor **in-process**, no un proceso aparte: `python3 -c "from adaptadores_mcp.mcp_server import list_tools; print([t['name'] for t in list_tools()])"` lista las herramientas; `call_tool(nombre, args)` ejecuta una · `pytest tests/test_mcp_core.py tests/test_mcp_portfolio.py` |
+| **`observabilidad/`** | Trazas (LangSmith y Arize Phoenix), audit log y métricas | `curl localhost:8000/metrics` · trazas en `http://localhost:6006` · `pytest tests/test_observability.py` |
+| **`despliegue/`** | Dockerfiles, Compose, manifiestos de Kubernetes y Cloud Run | `docker compose up -d` · `kubectl apply -f despliegue/kubernetes/` · ver [`despliegue/README.md`](despliegue/README.md) |
+| **`portfolio/`** | Parser del Excel de Bullmarket y análisis de concentración | `curl -X POST localhost:8000/portfolio/upload -F "file=@cartera.xlsx" -F "user_id=demo"` |
+| **`api/`** | FastAPI: `/chat`, `/health`, `/metrics`, `/portfolio/upload`, `/library/topics` | `uvicorn api.main:app --reload` · documentación viva en `/docs` |
+| **`ui/`** | Interfaz conversacional en Chainlit | `chainlit run ui/app.py --port 8501` |
 
-Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures, editás el generador y lo corrés de nuevo en lugar de tocar un binario a mano.
+El resto son soporte: `config/` (configuración y logging), `data/` (SQLite y ChromaDB, excluido de git), `scripts/` (ingesta y bootstrap del demo) y `tests/` (suite + fixtures sintéticos).
+
+Para correr todo junto: `pytest` (421 tests, ~35 s, sin llamadas a servicios externos).
 
 ---
 
@@ -327,6 +292,7 @@ Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures
 
 - [`docs/arquitectura.md`](docs/arquitectura.md) — decisiones arquitectónicas, diagramas y flujos (documentación interna para desarrolladores).
 - [`docs/entrega.md`](docs/entrega.md) — checklist de entrega y estado de cada capa del curso.
+- [`docs/demo.md`](docs/demo.md) — el bootstrap de demo en detalle: sus guardas, los backups y cómo revertir la ingesta.
 - [`docs/guia-personal.md`](docs/guia-personal.md) — guía de estudio con conceptos, errores resueltos y decisiones tomadas.
 
 ---
@@ -337,26 +303,6 @@ Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures
 - El demo y la app comparten colección de ChromaDB y base SQLite: no hay un entorno demo aislado. Está cubierto con guardas explícitas (`scripts/demo.py` se niega a correr sobre datos existentes, hace backup con `--force` y revierte con `--cleanup`), pero si algún día el proyecto pasa a ser multi-usuario, conviene separar los entornos de verdad.
 - **Un solo usuario y sin autenticación.** Todo pertenece a `user_id="demo"` y ningún endpoint valida identidad, así que el sistema está pensado para correr local. Antes de exponerlo en internet hace falta autenticación real — ver la advertencia en [`despliegue/serverless/cloud-run/README.md`](despliegue/serverless/cloud-run/README.md).
 - **Las consultas de una sola palabra recuperan peor.** Preguntar `caución` a secas suele no encontrar el documento, mientras que `¿Qué es una caución?` o `explicame cauciones bursátiles` sí. La búsqueda es semántica: una pregunta completa le da mucho más contexto que un término aislado. Los botones de la interfaz ya arman la pregunta por vos.
-
----
-
-## Cómo se construyó
-
-Las once entregas en las que se desarrolló el proyecto, en orden:
-
-| PR | Phase | Estado |
-|----|-------|--------|
-| PR 1 | Foundation | ✅ Completado — scaffold, config, SQLite, `/health` |
-| PR 2a | RAG Core | ✅ Completado — ingestión, embeddings, vector store, reranker |
-| PR 2b | RAG CLI + Tests | ✅ Completado — CLI de ingestión PDFs, fixtures |
-| PR 3a | MCP Core Tools | ✅ Completado — 2 herramientas (quotes, indicators), validación Pydantic |
-| PR 3b | MCP Portfolio Tools | ✅ Completado — portfolio, alerts, thesis, comparison |
-| PR 4 | Portfolio Analysis | ✅ Completado — upload de Excel, parser Bullmarket, asignación y concentración |
-| PR 5 | Cyclic Agent | ✅ Completado — LangGraph router, 7 intenciones, follow-ups, evidence gate, `/chat` |
-| PR 6a | LLM + Scenarios | ✅ Completado — CEDEAR whitelist, escenarios técnicos, integración LLM OpenCode Go |
-| PR 6b | Chainlit UI + Docker | ✅ Completado — interfaz Chainlit, docker-compose UI service |
-| PR 7 | Observability | ✅ Completado — LangSmith traces, audit log JSON Lines, `/metrics`, `/health` con checks reales |
-| PR 8 | Deployment | ✅ Completado — Dockerfiles hardened, K8s manifests, deployment README, docs/entrega.md |
 
 ---
 

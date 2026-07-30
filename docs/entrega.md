@@ -10,7 +10,7 @@ al componente de InverTranca AI que la implementa.
 | 1 | **RAG / Vector Store** | Pipeline de ingestión, embeddings, búsqueda vectorial y re-ranking | `retrieval/ingest.py`, `retrieval/embedder.py`, `retrieval/vector_store.py`, `ranking/reranker.py` | ✅ |
 | 2 | **Tools / Agentes** | Herramientas MCP y agente cíclico LangGraph | `adaptadores_mcp/`, `agente/state.py`, `agente/nodes.py`, `agente/graph_builder.py` | ✅ |
 | 3 | **LangGraph + LangSmith** | Grafo de estados con 7 nodos, trazabilidad completa | `agente/graph_builder.py`, `observabilidad/langsmith_config.py` | ✅ |
-| 4 | **MCP / Tools server** | Servidor MCP en proceso con 10 herramientas financieras | `adaptadores_mcp/mcp_server.py`, `adaptadores_mcp/tools/` | ✅ |
+| 4 | **MCP / Tools server** | Servidor MCP en proceso con 11 herramientas financieras | `adaptadores_mcp/mcp_server.py`, `adaptadores_mcp/tools/` | ✅ |
 | 5 | **LLM (integración)** | Integración con OpenCode Go (OpenAI-compatible) y Gemini (embeddings) | `agente/nodes.py` (función `_call_llm`), `config/settings.py` | ✅ |
 | 6 | **Arquitectura y Documentación** | Documentación de arquitectura con diagramas Mermaid, README humanizado | `docs/arquitectura.md`, `README.md`, `despliegue/README.md` | ✅ |
 | 7 | **Portfolio + Alerts + Hipótesis** | Subida de Excel Bullmarket, análisis de concentración, alertas, tesis | `portfolio/`, `adaptadores_mcp/tools/portfolio.py`, `adaptadores_mcp/tools/alerts.py`, `adaptadores_mcp/tools/thesis.py` | ✅ |
