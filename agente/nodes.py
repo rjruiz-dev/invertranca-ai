@@ -89,7 +89,8 @@ _INTENT_KEYWORDS: dict[str, list[str]] = {
     "educativa": [
         "qué es", "que es", "cómo funciona", "como funciona", "definición",
         "definicion", "explicame", "explicá", "explica", "qué significa",
-        "curso", "para qué sirve", "cuándo", "listame", "listá", "lista",
+        "curso", "material", "documento", "documentos", "apunte", "apuntes",
+        "para qué sirve", "cuándo", "listame", "listá", "lista",
         "cuáles son", "cuales son", "cuál es", "cual es",
         "instrumentos", "renta fija", "renta variable", "bonos", "acciones",
         "cedears", "fondos", "fci", " caución", "caucion", "mep", "dolar",
@@ -490,14 +491,14 @@ def generate_node(state: AgentState) -> dict[str, Any]:
 
             system = (
                 "Sos InverTranca AI, un asistente educativo para inversores argentinos. "
-                "Respondé en español con un párrafo fluido y natural, como si le explicaras a un estudiante del curso. "
+                "Respondé en español con un párrafo fluido y natural, como si le explicaras a alguien que está estudiando el tema. "
                 "No uses listas con viñetas a menos que sea estrictamente necesario para organizar conceptos complejos. "
                 "Incluí las fuentes al final de la respuesta en una sección 'Fuentes:' con el formato [source: archivo, page N]. "
                 "Si la respuesta no está en los fragmentos, decí claramente: "
-                "'No encontré evidencia en el material del curso para responder eso.' ."
+                "'No encontré evidencia en el material cargado para responder eso.' ."
             )
             draft, tokens = _call_llm(
-                prompt=f"Fragmentos del curso:\n\n{context}\n\nPregunta: {question}",
+                prompt=f"Fragmentos del material:\n\n{context}\n\nPregunta: {question}",
                 system=system,
             )
             return {"draft_answer": draft, "token_usage": tokens}
@@ -524,7 +525,7 @@ def generate_node(state: AgentState) -> dict[str, Any]:
                     rag_available = is_rag_available()
                     label_note = (
                         "" if rag_available
-                        else "\n⚠️ **Este análisis es un borrador — no fue verificado con el material del curso.**"
+                        else "\n⚠️ **Este análisis es un borrador — no fue verificado con el material cargado.**"
                     )
 
                     # Arma un prompt estructurado para el LLM
@@ -742,8 +743,8 @@ def evidence_gate_node(state: AgentState) -> dict[str, Any]:
 
         if retry_count >= settings.MAX_RETRY_COUNT:
             fallback = (
-                "No encontré evidencia en el material del curso para responder eso. "
-                "Probá reformulando la pregunta o consultá el material original."
+                "No encontré evidencia en el material cargado para responder eso. "
+                "Probá reformulando la pregunta o consultá el documento original."
             )
             logger.info("evidence_gate → exhausted (retry_count=%d); fallback", retry_count)
             return {"evidence_passed": False, "final_answer": fallback}

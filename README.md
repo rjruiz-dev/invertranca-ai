@@ -1,12 +1,12 @@
 # InverTranca AI
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
-![Tests](https://img.shields.io/badge/tests-378%20passing-green)
+![Tests](https://img.shields.io/badge/tests-402%20passing-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Un asistente de IA para inversores argentinos que no ejecuta órdenes ni promete rendimientos, pero sí ayuda a entender, analizar y pensar mejor las decisiones de inversión.
 
-InverTranca AI combina el material de los cursos de inversiones (tus PDFs) con datos de mercado, análisis de cartera y un agente conversacional. La idea es que puedas preguntarle cosas como:
+InverTranca AI combina tus propios PDFs sobre inversiones —apuntes, cursos, informes— con datos de mercado, análisis de cartera y un agente conversacional. La idea es que puedas preguntarle cosas como:
 
 - "¿Qué es una caución y para qué sirve?"
 - "¿Cómo está conformada mi cartera y qué riesgos tiene?"
@@ -20,14 +20,14 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ## Qué hace
 
-- **Responde preguntas sobre el material del curso** citando el PDF y la página de donde salió cada dato. Si no encuentra evidencia, lo dice en vez de inventar.
+- **Responde preguntas sobre los documentos que le cargues** citando el PDF y la página de donde salió cada dato. Si no encuentra evidencia, lo dice en vez de inventar.
 - **Analiza tu cartera real** desde el Excel de "Cuenta Corriente" de Bullmarket: posiciones netas, reparto por ticker y por clase de activo, y aviso cuando algo concentra demasiado.
 - **Arma escenarios técnicos** —alcista, base y bajista— para 39 CEDEARs, usando EMA, RSI, MACD y ATR.
 - **Guarda alertas de precio e hipótesis de inversión**, y después te deja comparar qué pasó contra lo que creías que iba a pasar.
 - **Conversa por una interfaz web o por API**, manteniendo el hilo entre mensajes.
 - **Registra todo lo que hace**: trazas en LangSmith y Arize Phoenix, un audit log local en JSON Lines y métricas de latencia, tokens, costo y tasa de alucinaciones.
 
-Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **378 tests** cubren todo eso.
+Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **402 tests** cubren todo eso.
 
 El detalle de cómo está construido está en [`docs/arquitectura.md`](docs/arquitectura.md), y el mapeo contra los requisitos del curso en [`docs/entrega.md`](docs/entrega.md).
 
@@ -75,9 +75,9 @@ docker compose down
 
 ---
 
-## No tenés los PDFs del curso: empezá por acá
+## No tenés documentos cargados: empezá por acá
 
-El material del curso es pago, así que **no viaja en el repo**: `data/pdfs/`, `data/raw/`, `data/uploads/`, la base SQLite y ChromaDB están todos en `.gitignore`. Si clonás este proyecto, no recibís ningún PDF ni ninguna cartera.
+El asistente responde sobre los PDFs que vos le cargues. Los que usó su autor son material pago de un curso de inversiones, así que **no viajan en el repo**: `data/pdfs/`, `data/raw/`, `data/uploads/`, la base SQLite y ChromaDB están todos en `.gitignore`. Si clonás este proyecto, no recibís ningún PDF ni ninguna cartera.
 
 Para que puedas probarlo igual, el repo incluye **fixtures 100% sintéticos** (inventados, no derivados del material real) y un comando único que los carga:
 
@@ -147,7 +147,7 @@ curl -s -X POST http://localhost:8000/chat \
   -d '{"message":"¿Qué es una caución?","thread_id":"test-1","user_id":"demo"}'
 ```
 
-Debería responder con una explicación y citas del material del curso.
+Debería responder con una explicación y citas de tus documentos.
 
 ### 2. Subir tu cartera de Bullmarket
 
@@ -308,7 +308,7 @@ invertranca-ai/
 └── scripts/            # Ingestión de PDFs y bootstrap del demo (demo.py)
 ```
 
-Los fixtures que hacen posible probar el proyecto sin el material del curso:
+Los fixtures que hacen posible probar el proyecto sin documentos propios:
 
 ```
 tests/fixtures/

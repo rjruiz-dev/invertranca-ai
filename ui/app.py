@@ -13,7 +13,9 @@ Run with: chainlit run ui/app.py --port 8501
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +33,7 @@ API_BASE = f"http://{settings.API_HOST}:{settings.API_PORT}"
 _QUICK_ACTIONS: list[dict[str, Any]] = [
     {"label": "🔍 Analizar activo", "message": "Analizá", "description": "Análisis técnico de un CEDEAR"},
     {"label": "📊 Revisar cartera", "message": "Analizá mi cartera", "description": "Concentración y distribución"},
-    {"label": "📚 Aprender concepto", "message": "¿Qué es una caución?", "description": "Consultá los PDFs del curso"},
+    {"label": "📚 Aprender concepto", "message": "¿Qué es una caución?", "description": "Consultá tus PDFs cargados"},
     {"label": "📎 Cargar contexto", "message": "Contexto: ", "description": "Agregá noticias o datos propios"},
 ]
 
@@ -63,14 +65,18 @@ async def _build_sidebar() -> None:
     ).send()
 
     # ── Cartera tab ─────────────────────────────────────────────────────
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{API_BASE}/health")
-            health = resp.json() if resp.status_code == 200 else {"status": "unknown"}
-    except Exception:
-        health = {"status": "unreachable"}
+    health = await _probe_api_health()
 
-    footer = "🟢 API conectada" if health.get("status") == "ok" else "🔴 API no disponible"
+    if health.get("status") == "ok":
+        footer = "🟢 API conectada"
+    elif health.get("status") == "degraded":
+        # La API responde pero alguna dependencia no: decirlo, en vez de
+        # dar por caída una API que está atendiendo consultas.
+        failing = [k for k, v in (health.get("checks") or {}).items() if v not in ("ok", "configured")]
+        detalle = f" ({', '.join(failing)})" if failing else ""
+        footer = f"🟡 API conectada — con servicios degradados{detalle}"
+    else:
+        footer = "🔴 API no disponible"
 
     elements = [
         cl.Text(
@@ -105,7 +111,7 @@ async def start() -> None:
     welcome = cl.Message(
         content=(
             "## 👋 Hola, soy InverTranca AI\n\n"
-            "Preguntame sobre el curso, analizá un ticker o subí tu portfolio.\n\n"
+            "Preguntame sobre tus documentos, analizá un ticker o subí tu portfolio.\n\n"
             "**Probá con:**\n"
             '- "Analizá META en diario"\n'
             '- "¿Qué es una caución?"\n'
@@ -179,6 +185,97 @@ async def _handle_quick_action(action: cl.Action, prefix: str) -> None:
     await msg.send()
 
 
+async def _probe_api_health(attempts: int = 3, timeout: float = 8.0) -> dict[str, Any]:
+    """Ask the API for its health, retrying while it may still be starting.
+
+    A single 10s attempt reported "API no disponible" whenever the chat was
+    opened right after a rebuild: the API loads embedding models and starts
+    tracing before it answers, so the probe timed out on an API that was
+    merely booting. The verdict then stuck for the whole session while
+    every actual request worked. Retrying with a short backoff distinguishes
+    "starting" from "down".
+    """
+    for attempt in range(attempts):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.get(f"{API_BASE}/health")
+                if resp.status_code == 200:
+                    return resp.json()
+                return {"status": "unknown"}
+        except Exception as exc:
+            if attempt == attempts - 1:
+                logger.info("La API no respondió al health check: %s", exc)
+                return {"status": "unreachable"}
+            await asyncio.sleep(2 * (attempt + 1))
+
+    return {"status": "unreachable"}
+
+
+# ── formato de fuentes ────────────────────────────────────────────────────
+
+# Las citas llegan embebidas en la respuesta como [source: archivo, page N],
+# el formato que el prompt le pide al LLM y que la puerta de evidencia
+# verifica. Se reformatean acá y no en el prompt porque el modelo no es
+# confiable para presentar: repetía el path completo del PDF por cada
+# página citada, dejando tres líneas de ruido de máquina bajo la respuesta.
+_CITATION_RE = re.compile(r"\[source:\s*([^\],]+?)\s*,\s*page\s*(\d+)\]", re.IGNORECASE)
+
+# "Fuentes:" queda huérfano una vez que se quitan las citas que lo seguían.
+_SOURCES_HEADING_RE = re.compile(r"\n*\**\s*fuentes\s*:?\s*\**\s*$", re.IGNORECASE)
+
+
+def _pretty_document_name(source: str) -> str:
+    """Turn a source path into a readable document title.
+
+    ``03-bonos-hard-dollar/03-06 - Precio del Bono_ TIR Aplicada.pdf``
+    becomes ``03-06 · Precio del Bono: TIR Aplicada``. The folder is
+    dropped — it is already the category the topic was listed under — and
+    the underscore convention used to stand in for a colon is restored.
+    """
+    name = Path(source).stem
+    name = name.replace("_", ":").strip()
+    # "03-06 - Título" → "03-06 · Título"
+    return re.sub(r"^(\d+(?:-\d+)*)\s*-\s*", r"\1 · ", name)
+
+
+def _split_sources(answer: str) -> tuple[str, str]:
+    """Split *answer* into its body and a formatted sources block.
+
+    Citations are grouped by document so a source quoted on three pages
+    appears once with its three page numbers, instead of three times with
+    the full path repeated.
+
+    Returns:
+        ``(body, sources_block)``. The block is an empty string when the
+        answer carries no citations, so the caller can concatenate blindly.
+    """
+    citations = _CITATION_RE.findall(answer)
+    if not citations:
+        return answer.strip(), ""
+
+    pages_by_doc: dict[str, list[int]] = {}
+    for source, page in citations:
+        pages = pages_by_doc.setdefault(source.strip(), [])
+        if int(page) not in pages:
+            pages.append(int(page))
+
+    # El orden importa: al quitar las citas queda "Fuentes: , ," y el
+    # encabezado solo se detecta al final del texto, así que primero hay
+    # que barrer los restos de la enumeración y recién después el título.
+    body = _CITATION_RE.sub("", answer)
+    body = re.sub(r"[\s,;·]+$", "", body)
+    body = _SOURCES_HEADING_RE.sub("", body)
+    body = re.sub(r"[\s,;·]+$", "", body).strip()
+
+    lines = ["\n\n---\n", "📚 **Fuentes**\n"]
+    for source, pages in pages_by_doc.items():
+        label = "págs." if len(pages) > 1 else "pág."
+        numbers = ", ".join(str(p) for p in sorted(pages))
+        lines.append(f"- **{_pretty_document_name(source)}** — {label} {numbers}")
+
+    return body, "\n".join(lines)
+
+
 async def _handle_topics_command() -> None:
     """Handle the /temas command: list topics grouped by category.
 
@@ -241,12 +338,12 @@ async def _handle_topics_command() -> None:
         actions = [
             cl.Action(
                 name="topic_select",
-                # "Explicame" y "curso" son keywords de la intención
+                # "Explicame" y "material" son keywords de la intención
                 # educativa. Sin ellas el router clasifica por lo que diga
                 # el TÍTULO del documento: uno llamado "Precio del Bono…"
-                # activa la keyword "precio de" y la consulta termina en
-                # análisis de activos en vez de en el material del curso.
-                payload={"message": f"Explicame este tema del curso: {topic}"},
+                # activaba la keyword "precio de" y la consulta terminaba
+                # en análisis de activos en vez de en los documentos.
+                payload={"message": f"Explicame este tema del material: {topic}"},
                 label=f"📖 {topic}",
             )
             for topic in topics
@@ -324,7 +421,8 @@ async def _ask_agent(user_text: str) -> None:
                 evidence = "✅" if data["data"].get("evidence_passed") else "⚠️ sin validación"
 
                 # Build the final content with metadata
-                content = f"{answer}\n\n---\n*Intención: {intent or '—'} · {evidence}*"
+                body, sources = _split_sources(answer)
+                content = f"{body}{sources}\n\n---\n*Intención: {intent or '—'} · {evidence}*"
                 msg.content = content
                 await msg.update()
             else:

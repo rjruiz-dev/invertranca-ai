@@ -242,7 +242,7 @@ class TestRuleRouter:
         course material went to asset analysis. The current phrasing carries
         its own intent so the document name cannot override it.
         """
-        intent, _ = _rule_router(f"Explicame este tema del curso: {topic}")
+        intent, _ = _rule_router(f"Explicame este tema del material: {topic}")
 
         assert intent == "educativa"
 

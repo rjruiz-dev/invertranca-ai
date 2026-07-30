@@ -67,6 +67,61 @@ def backend(monkeypatch):
     return _respond_with
 
 
+class TestSourceFormatting:
+    """Citations are reformatted for reading, not left as raw markers.
+
+    The model emits ``[source: path/file.pdf, page N]`` once per page, so a
+    document quoted on three pages printed its full path three times under
+    the answer. Grouping happens here rather than in the prompt because the
+    model cannot be relied on to present consistently.
+    """
+
+    def test_groups_pages_of_the_same_document(self) -> None:
+        answer = (
+            "La TIR es el rendimiento exigido.\n\n"
+            "Fuentes: [source: 03-bonos-hard-dollar/03-06 - Precio del Bono_ TIR Aplicada.pdf, page 3], "
+            "[source: 03-bonos-hard-dollar/03-06 - Precio del Bono_ TIR Aplicada.pdf, page 13], "
+            "[source: 03-bonos-hard-dollar/03-07 - Glosario Renta Fija.pdf, page 1]"
+        )
+
+        body, sources = app._split_sources(answer)
+
+        assert body == "La TIR es el rendimiento exigido."
+        assert "03-06 · Precio del Bono: TIR Aplicada" in sources
+        assert "págs. 3, 13" in sources
+        assert "03-07 · Glosario Renta Fija" in sources
+        assert "pág. 1" in sources
+        # El path completo y el marcador crudo no deben sobrevivir
+        assert "03-bonos-hard-dollar/" not in sources
+        assert "[source:" not in sources and ".pdf" not in sources
+
+    def test_answer_without_citations_is_untouched(self) -> None:
+        answer = "No encontré evidencia en el material cargado para responder eso."
+
+        body, sources = app._split_sources(answer)
+
+        assert body == answer
+        assert sources == ""
+
+    def test_inline_citations_are_removed_from_the_body(self) -> None:
+        """Some answers cite mid-sentence instead of in a Fuentes block."""
+        answer = "El cupón se paga semestral [source: guia.pdf, page 2] según el prospecto."
+
+        body, sources = app._split_sources(answer)
+
+        assert "[source:" not in body
+        assert "guia" in sources
+
+    def test_pages_are_sorted_and_deduplicated(self) -> None:
+        answer = (
+            "Texto. [source: a.pdf, page 9] [source: a.pdf, page 2] [source: a.pdf, page 9]"
+        )
+
+        _, sources = app._split_sources(answer)
+
+        assert "págs. 2, 9" in sources
+
+
 class TestTopicsCommandErrorReporting:
     """A broken backend and an empty library must not look the same.
 
