@@ -487,6 +487,134 @@ class TestCleanupFixtureChunks:
 # ──────────────────────────────────────────────────────────────────────
 
 
+class TestRerunCommandSuggestion:
+    """The copy-paste command must reproduce what the user actually ran.
+
+    The guard prints it as the way forward, so dropping a flag makes the
+    suggestion do something the user did not ask for — re-running an
+    ingestion they skipped, or reading the default fixtures instead of the
+    paths they supplied.
+    """
+
+    @staticmethod
+    def _args(**overrides):
+        from scripts.demo import build_parser
+
+        argv: list[str] = []
+        for flag, value in overrides.items():
+            name = "--" + flag.replace("_", "-")
+            argv.append(name) if value is True else argv.extend([name, str(value)])
+        return build_parser().parse_args(argv)
+
+    def test_defaults_stay_minimal(self) -> None:
+        from scripts.demo import _rerun_with_force_command
+
+        command = _rerun_with_force_command(self._args())
+
+        assert command == "python3 scripts/demo.py --scenario mixta --force"
+
+    def test_skip_ingest_is_preserved(self) -> None:
+        """The regression this test exists for: silently re-ingesting."""
+        from scripts.demo import _rerun_with_force_command
+
+        command = _rerun_with_force_command(self._args(skip_ingest=True))
+
+        assert "--skip-ingest" in command
+        assert "--force" in command
+
+    def test_custom_paths_are_preserved_and_quoted(self) -> None:
+        from scripts.demo import _rerun_with_force_command
+
+        command = _rerun_with_force_command(
+            self._args(pdf_dir="/tmp/mis pdfs", xlsx_path="/tmp/cartera.xlsx")
+        )
+
+        assert "'/tmp/mis pdfs'" in command  # space-safe
+        assert "/tmp/cartera.xlsx" in command
+
+    def test_scenario_and_smoke_query_are_preserved(self) -> None:
+        from scripts.demo import _rerun_with_force_command
+
+        command = _rerun_with_force_command(
+            self._args(scenario="cedears", smoke_query="¿Qué es un CEDEAR?")
+        )
+
+        assert "--scenario cedears" in command
+        assert "¿Qué es un CEDEAR?" in command
+
+    def test_vector_only_is_preserved(self) -> None:
+        from scripts.demo import _rerun_with_force_command
+
+        assert "--vector-only" in _rerun_with_force_command(
+            self._args(vector_only=True)
+        )
+
+
+class TestLoadPortfolioScenarioFailures:
+    """Failures in step 2 must explain themselves, not dump a traceback."""
+
+    @pytest.fixture(autouse=True)
+    def _no_portfolio(self, monkeypatch, tmp_path):
+        """Start from a verified-empty portfolio so no backup is attempted."""
+        import scripts.demo as demo
+
+        monkeypatch.setattr(demo, "_count_portfolio_rows", lambda: 0)
+        monkeypatch.setattr(demo, "_report_portfolio_analysis", lambda: None)
+        monkeypatch.setattr("api.db.init_db", lambda: None)
+
+    def test_missing_excel_exits_with_guidance(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        import scripts.demo as demo
+
+        monkeypatch.setattr(
+            "portfolio.parser.parse_excel",
+            MagicMock(side_effect=FileNotFoundError("no such file")),
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            demo.load_portfolio_scenario("bonos", tmp_path / "absent.xlsx")
+
+        assert exc_info.value.code == 1
+
+    def test_unreadable_excel_exits_without_writing(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """A corrupt spreadsheet must not reach the destructive insert."""
+        import scripts.demo as demo
+
+        monkeypatch.setattr(
+            "portfolio.parser.parse_excel",
+            MagicMock(side_effect=ValueError("not a zip file")),
+        )
+        insert = MagicMock()
+        monkeypatch.setattr("portfolio.parser.insert_operaciones", insert)
+
+        with pytest.raises(SystemExit) as exc_info:
+            demo.load_portfolio_scenario("bonos", tmp_path / "corrupt.xlsx")
+
+        assert exc_info.value.code == 1
+        insert.assert_not_called()
+
+    def test_locked_database_exits_with_guidance(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        import sqlite3 as sqlite3_mod
+
+        import scripts.demo as demo
+
+        monkeypatch.setattr("portfolio.parser.parse_excel", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "api.db.get_connection",
+            MagicMock(side_effect=sqlite3_mod.OperationalError("database is locked")),
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            demo.load_portfolio_scenario("bonos", tmp_path / "x.xlsx")
+
+        assert exc_info.value.code == 1
+
+
 class TestCliWiring:
     """The flags exist and default to the safe (non-destructive) value."""
 

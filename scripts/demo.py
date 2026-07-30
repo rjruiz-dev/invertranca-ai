@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import shlex
 import sqlite3
 import sys
 from contextlib import closing
@@ -191,6 +192,33 @@ def build_parser() -> argparse.ArgumentParser:
 def _print_header(title: str) -> None:
     """Print a visually distinct section header."""
     print(f"\n{'═' * 72}\n {title}\n{'═' * 72}")
+
+
+def _rerun_with_force_command(args: argparse.Namespace) -> str:
+    """Rebuild the user's own invocation, plus ``--force``.
+
+    The guard prints this for the user to copy, so it must preserve every
+    flag they actually passed. Printing only ``--scenario`` silently drops
+    the rest: someone who ran ``--skip-ingest`` would be handed a command
+    that re-runs the ingestion they deliberately skipped, and custom
+    ``--pdf-dir``/``--xlsx-path`` values would revert to the defaults.
+    Non-default values only, so the suggestion stays readable.
+    """
+    parts = ["python3 scripts/demo.py", f"--scenario {args.scenario}"]
+
+    if args.skip_ingest:
+        parts.append("--skip-ingest")
+    if args.vector_only:
+        parts.append("--vector-only")
+    if args.pdf_dir != str(_DEFAULT_PDF_DIR):
+        parts.append(f"--pdf-dir {shlex.quote(args.pdf_dir)}")
+    if args.xlsx_path != str(_DEFAULT_XLSX_PATH):
+        parts.append(f"--xlsx-path {shlex.quote(args.xlsx_path)}")
+    if args.smoke_query != DEFAULT_SMOKE_QUERY:
+        parts.append(f"--smoke-query {shlex.quote(args.smoke_query)}")
+
+    parts.append("--force")
+    return " ".join(parts)
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -512,6 +540,8 @@ def load_portfolio_scenario(scenario: str, xlsx_path: Path) -> dict:
 
     _print_header("Paso 2/3 — Carga de portfolio demo")
 
+    backup_path: Path | None = None
+
     # `!= 0` on purpose, so None (unknown) also triggers the backup: if we
     # could not confirm the portfolio is empty, we must assume it is not.
     if _count_portfolio_rows() != 0:
@@ -532,15 +562,43 @@ def load_portfolio_scenario(scenario: str, xlsx_path: Path) -> dict:
 
     init_db()  # safe to call repeatedly — every CREATE uses IF NOT EXISTS
 
+    # Parsing and writing get the same treatment as every other step in this
+    # script: an actionable message instead of a traceback. A first-time user
+    # running the demo should never have to read a Python stack trace to find
+    # out that their spreadsheet is unreadable or the database is busy.
     rows = []
-    for sheet_name, moneda in SCENARIOS[scenario]["sheets"]:
-        sheet_rows = parse_excel(xlsx_path, moneda=moneda, sheet_name=sheet_name)
-        rows.extend(sheet_rows)
-        print(f"   · Hoja {sheet_name!r} (moneda={moneda}): {len(sheet_rows)} filas parseadas")
+    try:
+        for sheet_name, moneda in SCENARIOS[scenario]["sheets"]:
+            sheet_rows = parse_excel(xlsx_path, moneda=moneda, sheet_name=sheet_name)
+            rows.extend(sheet_rows)
+            print(
+                f"   · Hoja {sheet_name!r} (moneda={moneda}): "
+                f"{len(sheet_rows)} filas parseadas"
+            )
+    except FileNotFoundError:
+        print(f"❌ No encontré el Excel de portfolio demo: {xlsx_path}")
+        print("   Se esperaba un fixture en tests/fixtures/. Regeneralo con:")
+        print("     python3 tests/fixtures/generate_cuenta_corriente_demo_xlsx.py")
+        sys.exit(1)
+    except Exception as exc:
+        print(f"❌ No se pudo leer {xlsx_path}: {exc}")
+        print("   No se insertó nada; la cartera quedó como estaba.")
+        sys.exit(1)
 
-    with get_connection() as conn:
-        count = insert_operaciones(conn, rows, user_id=settings.DEMO_USER_ID)
-        conn.commit()
+    try:
+        with get_connection() as conn:
+            count = insert_operaciones(conn, rows, user_id=settings.DEMO_USER_ID)
+            conn.commit()
+    except sqlite3.Error as exc:
+        # insert_operaciones deletes before inserting, so a failure here can
+        # leave the portfolio empty. Point at the backup taken above.
+        print(f"❌ No se pudo escribir la cartera: {exc}")
+        print("   Si la app está corriendo puede tener la base tomada:")
+        print("     docker compose down")
+        if backup_path is not None:
+            print(f"   La cartera anterior está respaldada en: {backup_path}")
+            print(f"   Para restaurarla: cp {backup_path} {settings.SQLITE_PATH}")
+        sys.exit(1)
 
     print(f"✅ Escenario {scenario!r} cargado: {SCENARIOS[scenario]['description']}")
     print(
@@ -717,7 +775,7 @@ def main() -> None:
                 "la app,\nasí que no hay forma de correrlo sin afectar lo de arriba."
             )
             print("\nSi entendés el efecto y querés continuar:")
-            print(f"  python3 scripts/demo.py --scenario {args.scenario} --force")
+            print(f"  {_rerun_with_force_command(args)}")
             print("\nAntes de escribir en la base se hace un backup automático.")
             sys.exit(1)
 
