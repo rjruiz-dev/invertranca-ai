@@ -121,15 +121,32 @@ class TestQuickActions:
 
         assert asked == ["Analizá GGAL en diario"]
 
-    async def test_concept_button_uses_the_educativa_phrasing(
+    async def test_concept_button_sends_a_natural_question(
         self, asked, monkeypatch
     ) -> None:
-        """The built query must carry its intent, not depend on the topic."""
+        """A bare term must be turned into a question before searching.
+
+        The string sent from here is the one embedded for retrieval.
+        Measured against the real collection: "¿Qué es una caución?" ranks
+        the caución document third, while both the bare term and a long
+        prefix around it ("Explicame este tema del material: caución")
+        fail to retrieve it at all.
+        """
         self._script_user_reply(monkeypatch, {"output": "caución"})
 
         await app._handle_quick_action(self._action(2), 2)
 
-        assert asked == ["Explicame este tema del material: caución"]
+        assert asked == ["¿Qué es una caución?"]
+
+    async def test_user_written_question_is_left_alone(
+        self, asked, monkeypatch
+    ) -> None:
+        """Someone who phrased a question knows better than the template."""
+        self._script_user_reply(monkeypatch, {"output": "¿Cómo funciona una caución?"})
+
+        await app._handle_quick_action(self._action(2), 2)
+
+        assert asked == ["¿Cómo funciona una caución?"]
 
     async def test_slash_temas_as_the_reply_lists_topics(
         self, asked, monkeypatch, backend, messages
@@ -312,3 +329,25 @@ class TestTopicsCommandErrorReporting:
         await app._handle_topics_command()
 
         assert "api down" in messages[0]
+
+
+class TestAsQuestion:
+    """Wording decides retrieval, so the transformation is pinned here."""
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("caución", "¿Qué es una caución?"),
+        ("TIR", "¿Qué es una TIR?"),
+        ("la caución bursátil", "¿Qué es la caución bursátil?"),
+        ("un CEDEAR", "¿Qué es un CEDEAR?"),
+    ])
+    def test_bare_terms_become_questions(self, raw, expected) -> None:
+        assert app._as_question(raw) == expected
+
+    @pytest.mark.parametrize("raw", [
+        "¿Cómo funciona una caución?",
+        "qué es un CEDEAR",
+        "cauciones?",
+        "¿Cuál es la diferencia entre TIR y TNA?",
+    ])
+    def test_existing_questions_pass_through(self, raw) -> None:
+        assert app._as_question(raw) == raw.strip()

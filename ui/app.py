@@ -58,7 +58,12 @@ _QUICK_ACTIONS: list[dict[str, Any]] = [
             "¿Qué concepto querés que te explique? Por ejemplo: caución, TIR, CEDEAR.\n\n"
             "Si no sabés por dónde empezar, escribí `/temas` para ver tus documentos."
         ),
-        "template": "Explicame este tema del material: {}",
+        # La consulta se arma con _as_question(), no con un template fijo:
+        # el texto que se manda ES el que se embebe para buscar, y un
+        # prefijo largo sobre una palabra corta ahoga su señal. Medido:
+        # "¿Qué es una caución?" trae el PDF de cauciones tercero, mientras
+        # que "Explicame este tema del material: caución" no lo trae.
+        "as_question": True,
     },
     {
         "label": "📎 Cargar contexto",
@@ -208,6 +213,31 @@ async def on_topic_select(action: cl.Action) -> None:
     await _ask_agent(message)
 
 
+_QUESTION_STARTERS = ("qué", "que", "cómo", "como", "cuál", "cual", "por qué", "para qué")
+
+
+def _as_question(text: str) -> str:
+    """Turn a bare concept into a question, leaving real questions alone.
+
+    The string sent from here is also the string embedded for retrieval, so
+    its wording decides what comes back. A lone term ("caución") does not
+    retrieve its own document, and neither does a long prefix wrapped
+    around it; "¿Qué es una caución?" does. Phrasing it as a question also
+    carries the educativa keyword the router needs.
+
+    Anything the user already wrote as a question is passed through: they
+    know what they are asking better than a template does.
+    """
+    clean = text.strip().rstrip("?").rstrip("¿").strip()
+    lowered = clean.lower()
+
+    if "?" in text or lowered.startswith(_QUESTION_STARTERS):
+        return text.strip()
+
+    article = "" if lowered.startswith(("el ", "la ", "los ", "las ", "un ", "una ")) else "una "
+    return f"¿Qué es {article}{clean}?"
+
+
 async def _handle_quick_action(action: cl.Action, index: int) -> None:
     """Run the shortcut behind a quick-action button.
 
@@ -249,7 +279,8 @@ async def _handle_quick_action(action: cl.Action, index: int) -> None:
         await _handle_topics_command()
         return
 
-    await _ask_agent(spec["template"].format(value))
+    query = _as_question(value) if spec.get("as_question") else spec["template"].format(value)
+    await _ask_agent(query)
 
 
 async def _probe_api_health(attempts: int = 3, timeout: float = 8.0) -> dict[str, Any]:
