@@ -18,36 +18,30 @@ Y que siempre sepas de dónde sacó la respuesta.
 
 ---
 
-## Estado actual: MVP completo ✅
+## Qué hace
 
-InverTranca AI está completo. Las 8 fases del plan están implementadas, testeadas y documentadas. El sistema levanta con `docker compose up`, expone una interfaz conversacional en Chainlit, y viene con manifiestos de Kubernetes listos para demostración. Las 7 capas requeridas del curso están cubiertas y verificadas — el detalle está en `docs/entrega.md`.
+- **Responde preguntas sobre el material del curso** citando el PDF y la página de donde salió cada dato. Si no encuentra evidencia, lo dice en vez de inventar.
+- **Analiza tu cartera real** desde el Excel de "Cuenta Corriente" de Bullmarket: posiciones netas, reparto por ticker y por clase de activo, y aviso cuando algo concentra demasiado.
+- **Arma escenarios técnicos** —alcista, base y bajista— para 39 CEDEARs, usando EMA, RSI, MACD y ATR.
+- **Guarda alertas de precio e hipótesis de inversión**, y después te deja comparar qué pasó contra lo que creías que iba a pasar.
+- **Conversa por una interfaz web o por API**, manteniendo el hilo entre mensajes.
+- **Registra todo lo que hace**: trazas en LangSmith y Arize Phoenix, un audit log local en JSON Lines y métricas de latencia, tokens, costo y tasa de alucinaciones.
 
-Lo que funciona hoy:
+Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **378 tests** cubren todo eso.
 
-- **Observabilidad completa** (`observabilidad/`): LangSmith tracing, Arize Phoenix traces, audit log en JSON Lines con rotación diaria y retención de 30 días, métricas en memoria con snapshot via `/metrics`, y health checks reales de SQLite y ChromaDB.
-- **Trazas en LangSmith** (`observabilidad/langsmith_config.py`): cuando configurás `LANGSMITH_API_KEY`, cada invocación del grafo genera una traza con metadata: `thread_id`, intent, tools_called, response_time_ms, token_estimate y run_id. Si no ponés la key, simplemente no pasa nada — no hay errores ni warnings molestos.
-- **Trazas en Arize Phoenix** (`observabilidad/arize_config.py`): viene activo por default (`PHOENIX_ENABLED=true`). El API levanta un collector en proceso, instrumenta automáticamente LangChain/LangGraph y agrega spans manuales en los nodos del agente. Accedé a la UI en `http://localhost:6006` o mediante `GET /phoenix`. Si lo ponés en `false`, la API funciona igual y no se levanta el collector.
-- **Audit log local** (`observabilidad/audit.py`): cada ejecución escribe una línea JSON a `data/audit/invertranca-ai-{fecha}.jsonl`. El registro incluye timestamp, thread_id, intent, nodos visitados, herramientas usadas, resumen de entrada y salida, estado de la puerta de evidencia, y errores si los hubo. La rotación es diaria y los archivos de más de 30 días se borran solos.
-- **Métricas** (`observabilidad/metrics.py`): contadores en memoria para total_requests, avg_response_time_ms, p95_response_time_ms, requests_by_intent, evidence_gate_failures, tool_call_errors, hallucination_rate, total_tokens, avg_tokens_per_request, total_cost y avg_cost_per_request. Se actualizan en cada `/chat` y se exponen en `GET /metrics`.
-- **Health check real** (`GET /health`): ahora verifica que SQLite y ChromaDB estén alcanzables. Si algo falla, el status baja a `"degraded"` pero la API sigue respondiendo (HTTP 200). También reporta si LangSmith y Arize Phoenix están configurados.
-- **Interfaz Chainlit** (`ui/app.py`): chat con bienvenida, botones de acción rápida ("Analizar activo", "Revisar cartera", "Aprender concepto", "Cargar contexto"), streaming de respuestas desde el agente, subida de archivos Excel/CSV para cartera, y campo de contexto para noticias o datos propios.
-- **Agente cíclico LangGraph** (`agente/`): máquina de estados con 7 nodos — router, ask_missing, retrieve, tool_executor, generate, evidence_gate y respond.
-- **Enrutamiento por intención**: el agente detecta si tu pregunta es educativa, sobre tu cartera, un activo, una alerta, una hipótesis, una comparación o contexto propio. Clasificación por palabras clave, sin usar tokens del LLM. Con fallback opcional al LLM para casos de baja confianza.
-- **Integración LLM** (`agente/nodes.py`): el nodo `generate` llama al LLM configurado (OpenCode Go, endpoint OpenAI-compatible) para generar respuestas y escenarios.
-- **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
-- **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU.
-- **Seguimiento de datos faltantes**, **orquestación de herramientas**, **puerta de evidencia**, **persistencia de conversaciones**, **10 herramientas MCP**, **subida de portfolio**, **parser de Bullmarket**, **RBAC demo**.
-- **378 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
-- **FastAPI** con `/health`, `/metrics`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
+El detalle de cómo está construido está en [`docs/arquitectura.md`](docs/arquitectura.md), y el mapeo contra los requisitos del curso en [`docs/entrega.md`](docs/entrega.md).
+
+> **Estado:** MVP completo. Las 8 fases del plan están implementadas, testeadas y documentadas, y las 7 capas requeridas del curso están cubiertas y verificadas.
 
 ---
 
 ## Cómo levantar el proyecto
 
-Solo necesitás tener Docker Desktop corriendo con soporte para WSL2.
+Solo necesitás Docker corriendo (en Windows, Docker Desktop con la integración de WSL2 activada).
 
 ```bash
 # 1. Clonar el repo y entrar a la carpeta
+git clone https://github.com/rjruiz-dev/invertranca-ai.git
 cd invertranca-ai
 
 # 2. Copiar y completar las variables de entorno
@@ -59,8 +53,17 @@ docker compose up -d --build
 
 # 4. Verificar que todo esté sano
 curl http://localhost:8000/health
-# Esperado: {"status":"ok",...}
+# Esperado: {"status":"ok",...}   ("degraded" si ChromaDB todavía está arrancando)
 ```
+
+**Y ahora abrí la interfaz:** **http://localhost:8501**
+
+Ahí es donde vas a conversar con el asistente. Si no sabés por dónde empezar, escribí `/temas`.
+
+| También disponible | Dónde |
+|---|---|
+| Documentación interactiva de la API | http://localhost:8000/docs |
+| Trazas de Arize Phoenix | http://localhost:6006 |
 
 Para bajar los servicios:
 
@@ -72,7 +75,7 @@ docker compose down
 
 ---
 
-## Probarlo sin los PDFs del curso
+## No tenés los PDFs del curso: empezá por acá
 
 El material del curso es pago, así que **no viaja en el repo**: `data/pdfs/`, `data/raw/`, `data/uploads/`, la base SQLite y ChromaDB están todos en `.gitignore`. Si clonás este proyecto, no recibís ningún PDF ni ninguna cartera.
 
@@ -134,7 +137,7 @@ En un clon nuevo ninguna de estas protecciones se activa: no hay cartera ni docu
 
 ---
 
-## Cómo probarlo
+## Ya tenés tus PDFs y tu cartera: probalo con tus datos
 
 ### 1. Pregunta educativa con RAG
 
@@ -184,7 +187,7 @@ El mismo dato está disponible por API:
 curl -s http://localhost:8000/library/topics
 ```
 
-> Sobre una colección recién ingestada la primera llamada puede tardar, porque recorre la colección completa para juntar los temas. Si da timeout, esperá que termine la ingesta y reintentá.
+> Si estás ingestando PDFs en ese momento, esperá a que termine antes de pedir los temas: vas a ver solo lo que ya se indexó.
 
 ---
 
@@ -238,7 +241,10 @@ Ver instrucciones detalladas en [`despliegue/README.md`](despliegue/README.md).
 Una vez levantado el sistema:
 
 - **Documentación interactiva de la API**: `http://localhost:8000/docs` (Swagger generado por FastAPI).
-- **Health check**: `GET /health` verifica SQLite, ChromaDB y LangSmith.
+- **Health check**: `GET /health` comprueba que SQLite y ChromaDB estén alcanzables, y reporta si LangSmith y Arize Phoenix están configurados. Si algo falla el estado baja a `"degraded"`, pero la API sigue respondiendo con HTTP 200.
+- **Trazas en LangSmith**: si configurás `LANGSMITH_API_KEY`, cada invocación del grafo genera una traza con `thread_id`, intent, herramientas usadas, tiempo de respuesta, tokens y `run_id`. Sin la key no pasa nada — ni errores ni warnings.
+- **Trazas en Arize Phoenix**: activas por default. El API levanta un collector en proceso, instrumenta LangChain/LangGraph automáticamente y agrega spans propios en los nodos del agente.
+- **Audit log**: cada ejecución escribe una línea JSON en `data/audit/invertranca-ai-{fecha}.jsonl` con los nodos visitados, las herramientas usadas, el resultado de la puerta de evidencia y los errores si los hubo. Rota a diario y borra solo lo que supera los 30 días.
 - **Métricas**: `GET /metrics` expone contadores en JSON:
 
 ```json
@@ -327,11 +333,13 @@ Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures
 
 - Ninguno crítico. La subida de cartera es idempotente por usuario.
 - El demo y la app comparten colección de ChromaDB y base SQLite: no hay un entorno demo aislado. Está cubierto con guardas explícitas (`scripts/demo.py` se niega a correr sobre datos existentes, hace backup con `--force` y revierte con `--cleanup`), pero si algún día el proyecto pasa a ser multi-usuario, conviene separar los entornos de verdad.
-- `GET /library/topics` recorre la colección completa sin paginar. Con muchos documentos ingestados la primera llamada puede dar timeout.
+- **Un solo usuario y sin autenticación.** Todo pertenece a `user_id="demo"` y ningún endpoint valida identidad, así que el sistema está pensado para correr local. Antes de exponerlo en internet hace falta autenticación real — ver la advertencia en [`despliegue/serverless/cloud-run/README.md`](despliegue/serverless/cloud-run/README.md).
 
 ---
 
-## Qué viene después
+## Cómo se construyó
+
+Las once entregas en las que se desarrolló el proyecto, en orden:
 
 | PR | Phase | Estado |
 |----|-------|--------|
