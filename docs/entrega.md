@@ -38,7 +38,7 @@ Cada criterio de éxito del proposal:
 
 ## Tests
 
-- **376 tests** en el último checkpoint, todos pasando (1 skipped)
+- **378 tests** en el último checkpoint, todos pasando (1 skipped)
 - Tests adicionales de Phase 8: validación de manifiestos K8s
 - Tests del demo completo: endpoint `/library/topics`, agrupamiento de temas, y las guardas de `scripts/demo.py` (`tests/test_demo_script.py`)
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
@@ -144,7 +144,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
 
 El proyecto InverTranca AI cumple con los requisitos de entrega del curso de AI Engineering. La revisión final se completó exitosamente:
 
-- **Tests:** 376 passed, 1 skipped, 1 warning (~38 s; la suite no hace llamadas a servicios externos).
+- **Tests:** 378 passed, 1 skipped, 1 warning (~31 s; la suite no hace llamadas a servicios externos).
 - **Docker Compose:** los 3 servicios (`api`, `ui`, `chromadb`) levantan healthy.
 - **Health check:** SQLite, ChromaDB, LangSmith y Arize reportan estado correcto.
 - **Endpoints validados:** `/health`, `/metrics`, `/chat`, `/portfolio/upload`.

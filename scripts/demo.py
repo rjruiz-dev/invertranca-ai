@@ -382,6 +382,12 @@ def backup_portfolio_db() -> Path | None:
     ``invertranca.backup.db`` would fall OUTSIDE that rule and risk
     committing a real portfolio.
 
+    That protection is path-dependent: the ignore rules are scoped to
+    ``data/``. If ``settings.SQLITE_PATH`` points elsewhere, the backup
+    lands next to it and no rule covers it, so a file full of real
+    positions could be committed. Rather than silently relocating the
+    backup away from its database, say so — see ``_warn_if_outside_data``.
+
     Returns:
         Path of the backup, or ``None`` if there was no database to back up.
     """
@@ -406,7 +412,36 @@ def backup_portfolio_db() -> Path | None:
     ) as dst:
         src.backup(dst)
 
+    _warn_if_outside_data(backup_path)
     return backup_path
+
+
+def _warn_if_outside_data(backup_path: Path) -> bool:
+    """Warn when *backup_path* is not covered by the repo's ignore rules.
+
+    ``.gitignore`` excludes ``data/invertranca.db-*`` and
+    ``data/*.db-backup-*`` — both anchored to ``data/``. A backup outside
+    that directory carries real portfolio data with no rule hiding it, and
+    the whole point of the naming convention is to keep such a file out of
+    a commit. Silence here would defeat it.
+
+    Returns:
+        ``True`` when a warning was printed (i.e. the path is unprotected).
+    """
+    data_dir = Path(settings.DATA_DIR).resolve()
+    try:
+        backup_path.resolve().relative_to(data_dir)
+        return False
+    except ValueError:
+        print(
+            f"   ⚠️  El backup quedó FUERA de {data_dir} porque SQLITE_PATH apunta "
+            f"a otra ruta.\n"
+            f"      Las reglas de .gitignore solo cubren data/, así que ese archivo "
+            f"—con posiciones reales— NO está excluido de git.\n"
+            f"      Movelo fuera del repo o agregá una regla antes de commitear."
+        )
+        logger.warning("Backup written outside DATA_DIR: %s", backup_path)
+        return True
 
 
 def cleanup_fixture_chunks(pdf_dir: Path) -> int:

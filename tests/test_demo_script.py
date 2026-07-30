@@ -324,6 +324,57 @@ class TestBackupPortfolioDb:
         assert first != second
         assert first.exists() and second.exists()
 
+    def test_backup_outside_data_dir_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        """A backup the ignore rules cannot cover must announce itself.
+
+        The naming convention only protects files under ``data/``. If
+        SQLITE_PATH is reconfigured elsewhere, the backup carries real
+        positions with no ignore rule hiding it — staying silent there
+        undoes the reason the convention exists.
+        """
+        import sqlite3
+
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        db_path = outside / "invertranca.db"
+        conn = sqlite3.connect(db_path)
+        conn.execute("CREATE TABLE operaciones (id INTEGER, user_id TEXT)")
+        conn.commit()
+        conn.close()
+
+        monkeypatch.setattr(settings, "SQLITE_PATH", str(db_path))
+        monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+
+        backup_path = backup_portfolio_db()
+
+        assert backup_path is not None
+        captured = capsys.readouterr().out
+        assert "FUERA" in captured
+        assert "gitignore" in captured
+
+    def test_backup_inside_data_dir_stays_quiet(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        """The normal case must not print a scary warning."""
+        import sqlite3
+
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        db_path = data_dir / "invertranca.db"
+        conn = sqlite3.connect(db_path)
+        conn.execute("CREATE TABLE operaciones (id INTEGER, user_id TEXT)")
+        conn.commit()
+        conn.close()
+
+        monkeypatch.setattr(settings, "SQLITE_PATH", str(db_path))
+        monkeypatch.setattr(settings, "DATA_DIR", data_dir)
+
+        backup_portfolio_db()
+
+        assert "FUERA" not in capsys.readouterr().out
+
     def test_backup_name_stays_within_the_gitignore_rule(self, portfolio_db) -> None:
         """Regression guard: the backup must match ``data/invertranca.db-*``.
 

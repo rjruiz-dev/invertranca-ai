@@ -1,7 +1,7 @@
 # InverTranca AI
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
-![Tests](https://img.shields.io/badge/tests-302%20passing-green)
+![Tests](https://img.shields.io/badge/tests-378%20passing-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Un asistente de IA para inversores argentinos que no ejecuta órdenes ni promete rendimientos, pero sí ayuda a entender, analizar y pensar mejor las decisiones de inversión.
@@ -37,7 +37,7 @@ Lo que funciona hoy:
 - **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
 - **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU.
 - **Seguimiento de datos faltantes**, **orquestación de herramientas**, **puerta de evidencia**, **persistencia de conversaciones**, **10 herramientas MCP**, **subida de portfolio**, **parser de Bullmarket**, **RBAC demo**.
-- **376 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
+- **378 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
 - **FastAPI** con `/health`, `/metrics`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
 ---
