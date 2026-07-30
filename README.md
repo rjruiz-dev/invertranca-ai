@@ -26,7 +26,7 @@ Lo que funciona hoy:
 
 - **Observabilidad completa** (`observabilidad/`): LangSmith tracing, Arize Phoenix traces, audit log en JSON Lines con rotación diaria y retención de 30 días, métricas en memoria con snapshot via `/metrics`, y health checks reales de SQLite y ChromaDB.
 - **Trazas en LangSmith** (`observabilidad/langsmith_config.py`): cuando configurás `LANGSMITH_API_KEY`, cada invocación del grafo genera una traza con metadata: `thread_id`, intent, tools_called, response_time_ms, token_estimate y run_id. Si no ponés la key, simplemente no pasa nada — no hay errores ni warnings molestos.
-- **Trazas en Arize Phoenix** (`observabilidad/arize_config.py`): cuando configurás `PHOENIX_ENABLED=true`, el API levanta un collector en proceso, instrumenta automáticamente LangChain/LangGraph y agrega spans manuales en los nodos del agente. Accedé a la UI en `http://localhost:6006` o mediante `GET /phoenix`. Si no lo habilitás, la API funciona igual.
+- **Trazas en Arize Phoenix** (`observabilidad/arize_config.py`): viene activo por default (`PHOENIX_ENABLED=true`). El API levanta un collector en proceso, instrumenta automáticamente LangChain/LangGraph y agrega spans manuales en los nodos del agente. Accedé a la UI en `http://localhost:6006` o mediante `GET /phoenix`. Si lo ponés en `false`, la API funciona igual y no se levanta el collector.
 - **Audit log local** (`observabilidad/audit.py`): cada ejecución escribe una línea JSON a `data/audit/invertranca-ai-{fecha}.jsonl`. El registro incluye timestamp, thread_id, intent, nodos visitados, herramientas usadas, resumen de entrada y salida, estado de la puerta de evidencia, y errores si los hubo. La rotación es diaria y los archivos de más de 30 días se borran solos.
 - **Métricas** (`observabilidad/metrics.py`): contadores en memoria para total_requests, avg_response_time_ms, p95_response_time_ms, requests_by_intent, evidence_gate_failures, tool_call_errors, hallucination_rate, total_tokens, avg_tokens_per_request, total_cost y avg_cost_per_request. Se actualizan en cada `/chat` y se exponen en `GET /metrics`.
 - **Health check real** (`GET /health`): ahora verifica que SQLite y ChromaDB estén alcanzables. Si algo falla, el status baja a `"degraded"` pero la API sigue respondiendo (HTTP 200). También reporta si LangSmith y Arize Phoenix están configurados.
@@ -37,7 +37,7 @@ Lo que funciona hoy:
 - **Escenarios técnicos** (`orquestacion/scenarios.py`): generación de tres escenarios (alcista, base, bajista) para cualquier CEDEAR del universo soportado. Basado en EMA 20/50/200, RSI 14, MACD y ATR.
 - **CEDEAR whitelist** (`orquestacion/cedears.py`): 39 CEDEARs mapeados a sus subyacentes de EE.UU.
 - **Seguimiento de datos faltantes**, **orquestación de herramientas**, **puerta de evidencia**, **persistencia de conversaciones**, **10 herramientas MCP**, **subida de portfolio**, **parser de Bullmarket**, **RBAC demo**.
-- **343 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
+- **376 tests** cubriendo routing, agente, RAG, herramientas MCP, portfolio, observabilidad, health checks, el bootstrap del demo y todos los flujos previos intactos.
 - **FastAPI** con `/health`, `/metrics`, `/portfolio/upload` y `/chat`, **SQLite** con esquema completo, **ChromaDB** con búsqueda vectorial, **pipeline RAG** con embeddings y re-rank.
 
 ---
@@ -209,7 +209,7 @@ Copiá `.env.example` a `.env` y completá al menos las obligatorias:
 | `LLM_COST_PER_1M_TOKENS` | No | Costo estimado por 1M tokens; default `0.0`. |
 | `LANGSMITH_API_KEY` | No | Si está seteada, envía trazas a LangSmith. |
 | `LANGSMITH_PROJECT` | No | Nombre del proyecto en LangSmith; default `invertranca-ai`. |
-| `PHOENIX_ENABLED` | No | `true` para levantar el collector y UI de Arize Phoenix; default `false`. |
+| `PHOENIX_ENABLED` | No | Collector y UI de Arize Phoenix; default `true`. Ponelo en `false` para no levantarlo y liberar el puerto. |
 | `PHOENIX_PORT` | No | Puerto de la UI de Phoenix; default `6006`. |
 | `GEMINI_API_KEY` | No* | Para embeddings vía Gemini; si no, usa HuggingFace local. |
 | `HF_TOKEN` | No | Token de HuggingFace (opcional, para modelos restringidos). |
@@ -259,7 +259,7 @@ Una vez levantado el sistema:
 }
 ```
 
-Además, cada ejecución del grafo deja una traza en LangSmith (si está configurado), una traza en Arize Phoenix (si `PHOENIX_ENABLED=true`), y un registro en `data/audit/invertranca-ai-{fecha}.jsonl`.
+Además, cada ejecución del grafo deja una traza en LangSmith (si está configurado), una traza en Arize Phoenix (activo por default) y un registro en `data/audit/invertranca-ai-{fecha}.jsonl`.
 
 ---
 

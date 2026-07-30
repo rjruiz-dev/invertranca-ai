@@ -34,11 +34,11 @@ Cada criterio de éxito del proposal:
 - [x] Create alert → evaluate all — probado en Phase 3
 - [x] Create thesis → close → outcome comparison — probado en Phase 3
 - [x] `docker compose up` + LangSmith trace — probado en Phase 7/8
-- [x] `PHOENIX_ENABLED=true` + Arize Phoenix UI en `http://localhost:6006` — trazas de LangGraph visibles
+- [x] Arize Phoenix activo por default + UI en `http://localhost:6006` — trazas de LangGraph visibles sin configuración extra
 
 ## Tests
 
-- **343 tests** en el último checkpoint, todos pasando (1 skipped)
+- **376 tests** en el último checkpoint, todos pasando (1 skipped)
 - Tests adicionales de Phase 8: validación de manifiestos K8s
 - Tests del demo completo: endpoint `/library/topics`, agrupamiento de temas, y las guardas de `scripts/demo.py` (`tests/test_demo_script.py`)
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
@@ -74,7 +74,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
 | Punto | Tema | Estado | Evidencia | Observaciones |
 |-------|------|--------|-----------|---------------|
 | 1 | Bug de routing | Completado | `agente/nodes.py` | Se quitó `"diferencia entre"` de las keywords de `educativa` para evitar empate con `comparacion`. 302 tests pasan, 0 fallas. |
-| 2 | Arize | Completado | `observabilidad/arize_config.py`, `api/main.py`, `agente/nodes.py`, `config/settings.py` | Se integró Arize Phoenix como collector in-process. Está deshabilitado por default (`PHOENIX_ENABLED=false`); al habilitarlo se instrumenta LangChain/LangGraph y se agregan spans manuales en los nodos del agente. |
+| 2 | Arize | Completado | `observabilidad/arize_config.py`, `api/main.py`, `agente/nodes.py`, `config/settings.py`, `.env.example` | Se integró Arize Phoenix como collector in-process, **activo por default** (`PHOENIX_ENABLED=true`): instrumenta LangChain/LangGraph y agrega spans manuales en los nodos del agente, sin configuración extra. Se puede desactivar con `false`. |
 | 3 | Métricas extendidas | Completado | `observabilidad/metrics.py`, `agente/nodes.py`, `agente/state.py`, `config/settings.py` | Nuevas métricas de latencia p95, tokens, costo y `hallucination_rate`. El token usage real se propaga desde `_call_llm` hacia `AgentState`, métricas y LangSmith. |
 | 4 | PVCs de Kubernetes | Completado | `despliegue/kubernetes/pvc-data.yaml`, `despliegue/kubernetes/pvc-storage.yaml`, `despliegue/kubernetes/pvc-chroma.yaml`, `despliegue/README.md` | Tres claims creados: `invertranca-data-pvc` (5Gi), `invertranca-storage-pvc` (5Gi), `invertranca-chroma-pvc` (10Gi). |
 | 5 | Serverless | Completado | `despliegue/serverless/cloud-run/` | Se eligió Google Cloud Run sobre AWS Lambda por contenedores FastAPI/Chainlit, timeouts más largos y sin adaptadores. |
@@ -101,7 +101,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
   - Se expuso `GET /phoenix` como redirect a la UI y se incluyó el estado de Arize en `GET /health`.
   - Se expuso el puerto `${PHOENIX_PORT:-6006}` en los archivos `docker-compose.yml`.
   - Se documentó en `README.md` y `docs/entrega.md`.
-- **Comportamiento por default:** `PHOENIX_ENABLED=false`, por lo que no impacta el arranque ni consume recursos si no se usa.
+- **Comportamiento por default:** `PHOENIX_ENABLED=true` en `config/settings.py` y en `.env.example`, de modo que la instrumentación de observabilidad que pide la entrega esté visible sin pasos adicionales: levantar el proyecto alcanza para ver las trazas en `http://localhost:6006`. El costo es el collector en proceso y el puerto ocupado; se desactiva con `PHOENIX_ENABLED=false`.
 
 #### Punto 3 — Métricas extendidas
 
@@ -144,7 +144,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
 
 El proyecto InverTranca AI cumple con los requisitos de entrega del curso de AI Engineering. La revisión final se completó exitosamente:
 
-- **Tests:** 302 passed, 1 skipped, 1 warning.
+- **Tests:** 376 passed, 1 skipped, 1 warning (~38 s; la suite no hace llamadas a servicios externos).
 - **Docker Compose:** los 3 servicios (`api`, `ui`, `chromadb`) levantan healthy.
 - **Health check:** SQLite, ChromaDB, LangSmith y Arize reportan estado correcto.
 - **Endpoints validados:** `/health`, `/metrics`, `/chat`, `/portfolio/upload`.
@@ -177,7 +177,7 @@ http://localhost:8501
 ### Observabilidad
 
 - **LangSmith:** habilitar con `LANGSMITH_API_KEY` y `LANGCHAIN_TRACING_V2=true`.
-- **Arize Phoenix:** habilitar con `PHOENIX_ENABLED=true`; UI en `http://localhost:6006`.
+- **Arize Phoenix:** activo por default; UI en `http://localhost:6006` (o `GET /phoenix`). Desactivar con `PHOENIX_ENABLED=false`.
 - **Métricas:** `GET /metrics` expone latencia, tokens, costo y `hallucination_rate`.
 
 ### Pendientes conocidos futuros
