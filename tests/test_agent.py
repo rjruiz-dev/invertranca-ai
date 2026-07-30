@@ -174,6 +174,59 @@ class TestRuleRouter:
         assert intent == ""
         assert conf == 0.0
 
+    @pytest.mark.parametrize("text", [
+        "Precio del Bono y Medición del Rendimiento",  # "precio de" ⊄ "precio del"
+        "El precio dentro de un rango",                 # "precio de" ⊄ "precio dentro"
+    ])
+    def test_keyword_does_not_match_inside_a_longer_word(self, text):
+        """A keyword must not score by matching a fragment of another word.
+
+        ``"precio de"`` used to match inside ``"precio del"``, scoring for
+        activo on a document title and sending a question about course
+        material to asset analysis.
+        """
+        intent, _ = _rule_router(text)
+
+        assert intent != "activo"
+
+    @pytest.mark.parametrize("text,expected", [
+        ("Explicame el análisis técnico semanal", "educativa"),
+        ("Explicame el rendimiento diario de un bono", "educativa"),
+    ])
+    def test_timeframe_alone_does_not_mean_asset_analysis(self, text, expected):
+        """A timeframe is not an intent — it only qualifies a ticker.
+
+        "diario"/"semanal"/"mensual" were activo keywords, so a question
+        about course material that merely mentioned a period outscored
+        educativa and went to asset analysis. _extract_entities still reads
+        them as the timeframe slot when a ticker is present.
+        """
+        intent, _ = _rule_router(text)
+
+        assert intent == expected
+
+    def test_timeframe_still_qualifies_a_real_ticker(self):
+        """Removing them as keywords must not break the ticker path."""
+        assert _rule_router("Analizá META en diario")[0] == "activo"
+        assert _extract_entities("Analizá META en diario").get("timeframe") == "1d"
+
+    def test_spurious_match_no_longer_blocks_the_llm_fallback(self):
+        """Without the false hit, confidence drops and the fallback can run.
+
+        A keyword hit returns confidence 1.0, so router_node treats the
+        classification as settled and never reaches the LLM fallback or the
+        educativa default that exist for ambiguous input. The title below
+        contains no real keyword, so it must score nothing.
+        """
+        from config.settings import settings as cfg
+
+        intent, confidence = _rule_router(
+            "Precio del Bono y Medición del Rendimiento"
+        )
+
+        assert intent == ""
+        assert confidence < cfg.INTENT_CONFIDENCE_THRESHOLD
+
     @pytest.mark.parametrize("topic", [
         "03-06 - Precio del Bono y Medición del Rendimiento_ TIR Aplicada",
         "05-02 - Análisis técnico: escenarios semanales",

@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import time
+from functools import lru_cache
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -109,10 +110,14 @@ _INTENT_KEYWORDS: dict[str, list[str]] = {
         "riesgo", "subir cartera", "cargar cartera",
     ],
     "activo": [
+        # Sin "diario"/"semanal"/"mensual": son marcos temporales, no
+        # intención. Solo significan algo junto a un ticker, y sueltos
+        # arrastraban preguntas del curso ("explicame el análisis técnico
+        # semanal") hacia el análisis de activos. _extract_entities los
+        # sigue leyendo como timeframe cuando corresponde.
         "analizá", "analiza", "ticker", "indicadores", "cotización",
         "cotizacion", "precio de", "cuánto está", "cuanto esta",
-        "escenario", "diario", "semanal", "mensual",
-        "análisis técnico",
+        "escenario", "análisis técnico",
     ],
     "comparacion": [
         "compará", "compara", "comparar", "versus", "vs",
@@ -126,8 +131,29 @@ _INTENT_KEYWORDS: dict[str, list[str]] = {
 }
 
 
+@lru_cache(maxsize=None)
+def _keyword_pattern(keyword: str) -> re.Pattern[str]:
+    """Compila una keyword como palabra completa.
+
+    Se cachea porque el router recorre todas las keywords en cada mensaje.
+    """
+    return re.compile(rf"\b{re.escape(keyword.strip())}\b")
+
+
 def _rule_router(text: str) -> tuple[str, float]:
     """Clasificador de intención basado en keywords — camino rápido que ahorra una llamada al LLM.
+
+    Las keywords se buscan como palabras completas, no como subcadenas. Con
+    ``in`` a secas, ``"precio de"`` coincidía dentro de ``"precio del"``, así
+    que un documento llamado "Precio del Bono y Medición del Rendimiento"
+    puntuaba para ``activo`` y una consulta sobre el material terminaba en
+    análisis de activos.
+
+    El daño no era solo el intent equivocado: un match espurio devuelve
+    confianza 1.0, y con eso ``router_node`` da por cerrada la clasificación
+    y nunca llega al fallback por LLM ni al default educativo que existen
+    justamente para los casos dudosos. Sin la coincidencia falsa, esos
+    mensajes vuelven a ese camino.
 
     Devuelve (intención, confianza) donde la confianza es 1.0 para un match
     por keyword y 0.0 cuando no hay coincidencias.
@@ -135,7 +161,7 @@ def _rule_router(text: str) -> tuple[str, float]:
     lower = text.lower()
     scores: dict[str, int] = {}
     for intent, keywords in _INTENT_KEYWORDS.items():
-        matched = sum(1 for kw in keywords if kw in lower)
+        matched = sum(1 for kw in keywords if _keyword_pattern(kw).search(lower))
         if matched:
             scores[intent] = matched
 
