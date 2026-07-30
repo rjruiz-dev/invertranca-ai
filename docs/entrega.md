@@ -10,7 +10,7 @@ al componente de InverTranca AI que la implementa.
 | 1 | **RAG / Vector Store** | Pipeline de ingestión, embeddings, búsqueda vectorial y re-ranking | `retrieval/ingest.py`, `retrieval/embedder.py`, `retrieval/vector_store.py`, `ranking/reranker.py` | ✅ |
 | 2 | **Tools / Agentes** | Herramientas MCP y agente cíclico LangGraph | `adaptadores_mcp/`, `agente/state.py`, `agente/nodes.py`, `agente/graph_builder.py` | ✅ |
 | 3 | **LangGraph + LangSmith** | Grafo de estados con 7 nodos, trazabilidad completa | `agente/graph_builder.py`, `observabilidad/langsmith_config.py` | ✅ |
-| 4 | **MCP / Tools server** | Servidor MCP en proceso con 11 herramientas financieras | `adaptadores_mcp/mcp_server.py`, `adaptadores_mcp/tools/` | ✅ |
+| 4 | **MCP / Tools server** | Servidor **en proceso** con 11 herramientas financieras: descubrimiento por JSON Schema, despacho validado con Pydantic, RBAC y contrato uniforme. Implementa el patrón MCP, no su transporte JSON-RPC — ver "Alcance de la capa MCP" abajo | `adaptadores_mcp/mcp_server.py`, `adaptadores_mcp/tools/`, `adaptadores_mcp/security.py` | ✅ |
 | 5 | **LLM (integración)** | Integración con OpenCode Go (OpenAI-compatible) y Gemini (embeddings) | `agente/nodes.py` (función `_call_llm`), `config/settings.py` | ✅ |
 | 6 | **Arquitectura y Documentación** | Documentación de arquitectura con diagramas Mermaid, README humanizado | `docs/arquitectura.md`, `README.md`, `despliegue/README.md` | ✅ |
 | 7 | **Portfolio + Alerts + Hipótesis** | Subida de Excel Bullmarket, análisis de concentración, alertas, tesis | `portfolio/`, `adaptadores_mcp/tools/portfolio.py`, `adaptadores_mcp/tools/alerts.py`, `adaptadores_mcp/tools/thesis.py` | ✅ |
@@ -19,7 +19,7 @@ al componente de InverTranca AI que la implementa.
 
 | Capa | Componente | Archivos clave | Estado |
 |------|------------|----------------|--------|
-| **Escenarios técnicos** | CEDEAR whitelist + escenarios alcista/base/bajista | `orquestacion/scenarios.py`, `orquestacion/cedears.py` | ✅ |
+| **Escenarios técnicos** | CEDEAR whitelist + escenarios alcista/base/bajista. Es la lógica de dominio que el agente orquesta; la coordinación LLM↔herramientas está en `agente/` — ver "Dónde vive la orquestación" abajo | `orquestacion/scenarios.py`, `orquestacion/cedears.py` | ✅ |
 | **Observabilidad** | LangSmith traces, Arize Phoenix traces, audit log JSON Lines, métricas de latencia/tokens/costo/hallucination rate, health checks | `observabilidad/langsmith_config.py`, `observabilidad/arize_config.py`, `observabilidad/audit.py`, `observabilidad/metrics.py` | ✅ |
 | **UI conversacional** | Chainlit con sidebar, quick actions, streaming | `ui/app.py`, `.chainlit/config.toml` | ✅ |
 | **Deployment** | Docker Compose + Kubernetes manifests + Cloud Run serverless | `despliegue/docker/`, `despliegue/kubernetes/`, `despliegue/serverless/cloud-run/` | ✅ |
@@ -42,6 +42,55 @@ Cada criterio de éxito del proposal:
 - Tests adicionales de Phase 8: validación de manifiestos K8s
 - Tests del demo completo: endpoint `/library/topics`, agrupamiento de temas, y las guardas de `scripts/demo.py` (`tests/test_demo_script.py`)
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
+
+## Dos precisiones sobre el alcance
+
+Ambas son deliberadas y se declaran acá para que se puedan evaluar por lo
+que son, en vez de descubrirse abriendo una carpeta.
+
+### Dónde vive la orquestación
+
+La consigna pide "pipelines que coordinen llamadas a LLMs y herramientas".
+Esa coordinación existe y funciona, pero está en **`agente/`**, no en
+`orquestacion/`.
+
+El grafo de LangGraph (`agente/graph_builder.py`) encadena
+`router → retrieve → tool_executor → generate → evidence_gate → respond`:
+`tool_executor_node` invoca las herramientas MCP vía `call_tool()` y
+`generate_node` llama al LLM con el contexto recuperado. Ese es el pipeline.
+
+`orquestacion/` guarda la lógica de dominio que el grafo consume: la
+generación de escenarios técnicos y el universo de CEDEARs.
+
+El proyecto usa LangChain como base — `langchain-core` para el modelo de
+mensajes y documentos, `langchain-chroma` para el vector store,
+`langgraph` para el grafo — pero **no construye cadenas LCEL**
+(`LLMChain`, `ChatPromptTemplate`, `RetrievalQA`). Un agente cíclico
+necesita estados y transiciones condicionales, no una secuencia lineal; por
+eso el flujo es un grafo y no una cadena. Es una decisión de diseño, no una
+omisión.
+
+### Alcance de la capa MCP
+
+`adaptadores_mcp/` implementa el **patrón** del Model Context Protocol:
+
+- **Descubrimiento**: `list_tools()` devuelve las 11 herramientas con su
+  JSON Schema.
+- **Despacho validado**: `call_tool(name, arguments)` valida los argumentos
+  con el modelo Pydantic de cada herramienta antes de ejecutarla.
+- **Contrato uniforme**: toda respuesta es `{ok, data, error, meta}`.
+- **Seguridad**: `security.validate_user_id()` es el único punto de control
+  de acceso y rechaza cualquier `user_id` no autorizado; los tickers se
+  sanitizan antes de llegar a las herramientas.
+
+Lo que **no** implementa: JSON-RPC ni transporte stdio/SSE, y no usa la
+librería oficial `mcp`. Es un servidor **en proceso**, así que un cliente
+MCP externo no puede conectarse hoy — las herramientas se consumen desde el
+mismo proceso que las expone.
+
+La capa está aislada detrás de `list_tools`/`call_tool` precisamente para
+que publicarla por JSON-RPC sea agregar un transporte encima, sin tocar las
+herramientas ni su validación.
 
 ## Limitaciones conocidas
 

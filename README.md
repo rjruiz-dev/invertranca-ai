@@ -273,7 +273,7 @@ Los comandos de abajo asumen el stack levantado. Antepuestos con `docker exec in
 |---|---|---|
 | **`retrieval/`** | Carga de PDFs, chunking, embeddings y búsqueda vectorial sobre ChromaDB | `python3 scripts/ingest_pdfs.py <dir> --verify "¿Qué es una caución?"` — ingesta y busca en un solo paso |
 | **`ranking/`** | Re-ranker que reordena los fragmentos recuperados y se queda con los mejores | `pytest tests/test_rag_pipeline.py -k Reranker` — ejercita `rerank(query, candidates, top_k)` |
-| **`orquestacion/`** | Cadenas de LangChain: escenarios técnicos y whitelist de CEDEARs | `pytest tests/test_scenarios.py` · en vivo: preguntá "Analizá META en diario" |
+| **`orquestacion/`** | Lógica de dominio que el agente orquesta: escenarios técnicos (alcista/base/bajista) y whitelist de CEDEARs | `pytest tests/test_scenarios.py` · en vivo: preguntá "Analizá META en diario" |
 | **`agente/`** | Agente cíclico LangGraph: 7 nodos, routing por intención, puerta de evidencia | `curl -s -X POST localhost:8000/chat -H "Content-Type: application/json" -d '{"message":"¿Qué es una caución?","thread_id":"t1","user_id":"demo"}'` · `pytest tests/test_agent.py` |
 | **`adaptadores_mcp/`** | 11 herramientas financieras bajo protocolo MCP, con validación de esquemas y RBAC | Servidor **in-process**, no un proceso aparte: `python3 -c "from adaptadores_mcp.mcp_server import list_tools; print([t['name'] for t in list_tools()])"` lista las herramientas; `call_tool(nombre, args)` ejecuta una · `pytest tests/test_mcp_core.py tests/test_mcp_portfolio.py` |
 | **`observabilidad/`** | Trazas (LangSmith y Arize Phoenix), audit log y métricas | `curl localhost:8000/metrics` · trazas en `http://localhost:6006` · `pytest tests/test_observability.py` |
@@ -285,6 +285,27 @@ Los comandos de abajo asumen el stack levantado. Antepuestos con `docker exec in
 El resto son soporte: `config/` (configuración y logging), `data/` (SQLite y ChromaDB, excluido de git), `scripts/` (ingesta y bootstrap del demo) y `tests/` (suite + fixtures sintéticos).
 
 Para correr todo junto: `pytest` (421 tests, ~35 s, sin llamadas a servicios externos).
+
+### Dos precisiones sobre la arquitectura
+
+**Quién orquesta.** La coordinación entre el LLM y las herramientas vive en
+`agente/`, no en `orquestacion/`. El grafo de LangGraph encadena
+`retrieve → tool_executor → generate → evidence_gate`, y es ahí donde se
+invocan las herramientas MCP y el modelo. `orquestacion/` guarda la lógica
+de dominio que ese grafo consume — escenarios técnicos y el universo de
+CEDEARs. El proyecto usa LangChain como base (`langchain-core`,
+`langchain-chroma`, `langgraph`) pero no construye cadenas LCEL: el flujo
+es un grafo de estados, que es lo que un agente cíclico necesita.
+
+**Qué tan MCP es el MCP.** `adaptadores_mcp/` implementa el patrón del
+Model Context Protocol —descubrimiento por JSON Schema (`list_tools`),
+despacho validado (`call_tool`), contrato uniforme `{ok, data, error, meta}`
+y control de acceso— como un **servidor en proceso**. No expone JSON-RPC ni
+transporte stdio/SSE, así que un cliente MCP externo no puede conectarse
+hoy: las herramientas se consumen desde el mismo proceso. Ese límite es
+deliberado para el alcance del MVP, y la capa está aislada detrás de
+`list_tools`/`call_tool` justamente para que exponerla por JSON-RPC sea
+agregar un transporte, no reescribir las herramientas.
 
 ---
 
