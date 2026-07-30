@@ -1,7 +1,7 @@
 # InverTranca AI
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
-![Tests](https://img.shields.io/badge/tests-402%20passing-green)
+![Tests](https://img.shields.io/badge/tests-421%20passing-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Un asistente de IA para inversores argentinos que no ejecuta órdenes ni promete rendimientos, pero sí ayuda a entender, analizar y pensar mejor las decisiones de inversión.
@@ -27,7 +27,7 @@ Y que siempre sepas de dónde sacó la respuesta.
 - **Conversa por una interfaz web o por API**, manteniendo el hilo entre mensajes.
 - **Registra todo lo que hace**: trazas en LangSmith y Arize Phoenix, un audit log local en JSON Lines y métricas de latencia, tokens, costo y tasa de alucinaciones.
 
-Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **402 tests** cubren todo eso.
+Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 10 herramientas MCP propias y Chainlit para la interfaz. **421 tests** cubren todo eso.
 
 El detalle de cómo está construido está en [`docs/arquitectura.md`](docs/arquitectura.md), y el mapeo contra los requisitos del curso en [`docs/entrega.md`](docs/entrega.md).
 
@@ -216,6 +216,7 @@ Copiá `.env.example` a `.env` y completá al menos las obligatorias:
 | `PHOENIX_HOST` | No | Host del collector; default `localhost`. Docker Compose lo apunta al servicio `phoenix` automáticamente. |
 | `PHOENIX_PORT` | No | Puerto de Phoenix; default `6006`. |
 | `GEMINI_API_KEY` | No* | Para embeddings vía Gemini; si no, usa HuggingFace local. |
+| `HF_EMBEDDING_MODEL` | No | Modelo local de embeddings; default multilingüe. **Debe serlo**: con un modelo solo-inglés, la búsqueda sobre documentos en español devuelve fragmentos sin relación. Cambiarlo obliga a re-ingestar. |
 | `HF_TOKEN` | No | Token de HuggingFace (opcional, para modelos restringidos). |
 | `CHROMA_HOST` / `CHROMA_PORT` | No | Host y puerto de ChromaDB; defaults para Docker Compose. |
 
@@ -335,6 +336,7 @@ Los dos generadores son reutilizables: si querés cambiar o ampliar los fixtures
 - Ninguno crítico. La subida de cartera es idempotente por usuario.
 - El demo y la app comparten colección de ChromaDB y base SQLite: no hay un entorno demo aislado. Está cubierto con guardas explícitas (`scripts/demo.py` se niega a correr sobre datos existentes, hace backup con `--force` y revierte con `--cleanup`), pero si algún día el proyecto pasa a ser multi-usuario, conviene separar los entornos de verdad.
 - **Un solo usuario y sin autenticación.** Todo pertenece a `user_id="demo"` y ningún endpoint valida identidad, así que el sistema está pensado para correr local. Antes de exponerlo en internet hace falta autenticación real — ver la advertencia en [`despliegue/serverless/cloud-run/README.md`](despliegue/serverless/cloud-run/README.md).
+- **Las consultas de una sola palabra recuperan peor.** Preguntar `caución` a secas suele no encontrar el documento, mientras que `¿Qué es una caución?` o `explicame cauciones bursátiles` sí. La búsqueda es semántica: una pregunta completa le da mucho más contexto que un término aislado. Los botones de la interfaz ya arman la pregunta por vos.
 
 ---
 
