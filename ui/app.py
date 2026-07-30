@@ -30,11 +30,42 @@ API_BASE = f"http://{settings.API_HOST}:{settings.API_PORT}"
 
 # ── quick-action definitions ──────────────────────────────────────────────
 
+# Cada botón o bien lleva una consulta completa (``message``, se envía tal
+# cual) o bien le falta un dato, y entonces lo pide con ``prompt`` y arma la
+# consulta con ``template``.
+#
+# Antes todos mostraban su texto como mensaje del asistente para que el
+# usuario lo copiara: Chainlit no permite escribir en el cuadro de entrada,
+# así que el botón no hacía nada útil y quedaba en manos de la persona
+# copiar y pegar. Preguntar el dato que falta y disparar la consulta es lo
+# que un atajo debería hacer.
 _QUICK_ACTIONS: list[dict[str, Any]] = [
-    {"label": "🔍 Analizar activo", "message": "Analizá", "description": "Análisis técnico de un CEDEAR"},
-    {"label": "📊 Revisar cartera", "message": "Analizá mi cartera", "description": "Concentración y distribución"},
-    {"label": "📚 Aprender concepto", "message": "¿Qué es una caución?", "description": "Consultá tus PDFs cargados"},
-    {"label": "📎 Cargar contexto", "message": "Contexto: ", "description": "Agregá noticias o datos propios"},
+    {
+        "label": "🔍 Analizar activo",
+        "description": "Análisis técnico de un CEDEAR",
+        "prompt": "¿Qué activo querés analizar? Escribí su ticker (por ejemplo: META, AAPL, GGAL).",
+        "template": "Analizá {} en diario",
+    },
+    {
+        "label": "📊 Revisar cartera",
+        "description": "Concentración y distribución",
+        "message": "Analizá mi cartera",
+    },
+    {
+        "label": "📚 Aprender concepto",
+        "description": "Consultá tus PDFs cargados",
+        "prompt": (
+            "¿Qué concepto querés que te explique? Por ejemplo: caución, TIR, CEDEAR.\n\n"
+            "Si no sabés por dónde empezar, escribí `/temas` para ver tus documentos."
+        ),
+        "template": "Explicame este tema del material: {}",
+    },
+    {
+        "label": "📎 Cargar contexto",
+        "description": "Agregá noticias o datos propios",
+        "prompt": "Pegá la noticia, el dato o el texto que quieras que tenga en cuenta.",
+        "template": "Contexto: {}",
+    },
 ]
 
 # ── /temas command definition ──────────────────────────────────────────────
@@ -101,13 +132,16 @@ async def start() -> None:
     actions = [
         cl.Action(
             name=f"quick_{i}",
-            payload={"message": qa["message"]},
+            payload={"index": i},
             label=qa["label"],
             description=qa["description"],
         )
         for i, qa in enumerate(_QUICK_ACTIONS)
     ]
 
+    # El orden importa: la flecha que anuncia los botones va última, pegada
+    # a los botones. Antes el tip de /temas quedaba entre medio y cortaba la
+    # relación entre la frase y lo que señalaba.
     welcome = cl.Message(
         content=(
             "## 👋 Hola, soy InverTranca AI\n\n"
@@ -117,8 +151,8 @@ async def start() -> None:
             '- "¿Qué es una caución?"\n'
             '- "¿Cómo está distribuida mi cartera?"\n'
             '- "Creá una alerta para AAPL mayor a 200"\n\n'
-            "⬇️ **O usá los botones rápidos de abajo** ⬇️\n\n"
-            "💡 Usá el comando `/temas` para ver qué documentos están cargados."
+            "💡 Escribí `/temas` para ver qué documentos tenés cargados.\n\n"
+            "⬇️ **O tocá uno de los botones de abajo** ⬇️"
         ),
         actions=actions,
     )
@@ -139,22 +173,22 @@ async def stop() -> None:
 
 @cl.action_callback("quick_0")
 async def on_quick_0(action: cl.Action) -> None:
-    await _handle_quick_action(action, "Analizá")
+    await _handle_quick_action(action, 0)
 
 
 @cl.action_callback("quick_1")
 async def on_quick_1(action: cl.Action) -> None:
-    await _handle_quick_action(action, "Analizá mi cartera")
+    await _handle_quick_action(action, 1)
 
 
 @cl.action_callback("quick_2")
 async def on_quick_2(action: cl.Action) -> None:
-    await _handle_quick_action(action, "¿Qué es una caución?")
+    await _handle_quick_action(action, 2)
 
 
 @cl.action_callback("quick_3")
 async def on_quick_3(action: cl.Action) -> None:
-    await _handle_quick_action(action, "Contexto: ")
+    await _handle_quick_action(action, 3)
 
 
 @cl.action_callback("topic_select")
@@ -174,15 +208,48 @@ async def on_topic_select(action: cl.Action) -> None:
     await _ask_agent(message)
 
 
-async def _handle_quick_action(action: cl.Action, prefix: str) -> None:
-    """Fill the input box with a prefilled message for the user to complete."""
-    payload = action.payload or {}
-    message = payload.get("message", prefix)
-    await cl.Message(content=f"**{action.label}** — completá tu consulta:").send()
-    # Chainlit doesn't have a direct way to set the input — send as user message
-    # The user can edit and send
-    msg = cl.Message(content=message if message.endswith(" ") else f"{message} ")
-    await msg.send()
+async def _handle_quick_action(action: cl.Action, index: int) -> None:
+    """Run the shortcut behind a quick-action button.
+
+    A button whose query is already complete goes straight to the agent.
+    One that needs a value asks for it with ``cl.AskUserMessage`` and then
+    sends the finished question, so the click actually produces an answer.
+
+    The previous version printed the query as an assistant message and left
+    the user to copy it into the input box, because Chainlit offers no way
+    to prefill that box — which made every one of these buttons a dead end.
+    """
+    spec = _QUICK_ACTIONS[index]
+
+    ready_made = spec.get("message")
+    if ready_made:
+        await _ask_agent(ready_made)
+        return
+
+    answer = await cl.AskUserMessage(
+        content=f"**{action.label}**\n\n{spec['prompt']}",
+        timeout=300,
+    ).send()
+
+    if not answer:  # se agotó el tiempo o el usuario no respondió
+        await cl.Message(
+            content="Sin respuesta — tocá el botón otra vez cuando quieras."
+        ).send()
+        return
+
+    value = (answer.get("output") or "").strip()
+    if not value:
+        return
+
+    # El prompt de "Aprender concepto" sugiere /temas, así que hay que
+    # atenderlo acá: reconstruir un cl.Message para reenviarlo a
+    # handle_message no sirve, porque ese camino lee message.command y un
+    # mensaje armado a mano no lo trae.
+    if value.lstrip("/").strip().lower() == _TOPICS_COMMAND_ID.lower():
+        await _handle_topics_command()
+        return
+
+    await _ask_agent(spec["template"].format(value))
 
 
 async def _probe_api_health(attempts: int = 3, timeout: float = 8.0) -> dict[str, Any]:

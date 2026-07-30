@@ -26,6 +26,11 @@ sys.modules.setdefault("chainlit", MagicMock())
 import ui.app as app  # noqa: E402
 
 
+async def _noop(_result=None):
+    """Awaitable stand-in for the coroutines the handlers await."""
+    return None
+
+
 @pytest.fixture
 def messages(monkeypatch) -> list[str]:
     """Capture the content of every cl.Message the handler sends."""
@@ -65,6 +70,96 @@ def backend(monkeypatch):
         monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kwargs: _Client())
 
     return _respond_with
+
+
+class TestQuickActions:
+    """Quick-action buttons must produce an answer, not homework.
+
+    They used to print their query as an assistant message and leave the
+    user to copy it into the input box, because Chainlit cannot prefill
+    that box — so clicking a button accomplished nothing on its own.
+    """
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        """Capture what was sent to the agent, and script the user's reply."""
+        sent: list[str] = []
+        monkeypatch.setattr(app, "_ask_agent", lambda text: _noop(sent.append(text)))
+        return sent
+
+    @staticmethod
+    def _action(index: int):
+        return SimpleNamespace(
+            label=app._QUICK_ACTIONS[index]["label"], payload={"index": index}
+        )
+
+    def _script_user_reply(self, monkeypatch, reply):
+        """Make cl.AskUserMessage(...).send() resolve to *reply*."""
+
+        class _Ask:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def send(self):
+                return reply
+
+        monkeypatch.setattr(app.cl, "AskUserMessage", _Ask)
+
+    async def test_complete_query_runs_without_asking(self, asked, monkeypatch) -> None:
+        """"Revisar cartera" carries a full question — no prompt needed."""
+        self._script_user_reply(monkeypatch, {"output": "no deberia usarse"})
+
+        await app._handle_quick_action(self._action(1), 1)
+
+        assert asked == ["Analizá mi cartera"]
+
+    async def test_incomplete_query_asks_then_runs(self, asked, monkeypatch) -> None:
+        """"Analizar activo" needs a ticker: ask, then send the real query."""
+        self._script_user_reply(monkeypatch, {"output": "GGAL"})
+
+        await app._handle_quick_action(self._action(0), 0)
+
+        assert asked == ["Analizá GGAL en diario"]
+
+    async def test_concept_button_uses_the_educativa_phrasing(
+        self, asked, monkeypatch
+    ) -> None:
+        """The built query must carry its intent, not depend on the topic."""
+        self._script_user_reply(monkeypatch, {"output": "caución"})
+
+        await app._handle_quick_action(self._action(2), 2)
+
+        assert asked == ["Explicame este tema del material: caución"]
+
+    async def test_slash_temas_as_the_reply_lists_topics(
+        self, asked, monkeypatch, backend, messages
+    ) -> None:
+        """The concept prompt suggests /temas, so it must work when typed."""
+        backend({"ok": True, "data": {"categories": []}})
+        self._script_user_reply(monkeypatch, {"output": "/temas"})
+
+        await app._handle_quick_action(self._action(2), 2)
+
+        assert asked == []  # no se envía como pregunta al agente
+        assert any("Todavía no hay documentos cargados" in m for m in messages)
+
+    async def test_timeout_does_not_send_anything(
+        self, asked, monkeypatch, messages
+    ) -> None:
+        """No reply means no query — and the user is told so."""
+        self._script_user_reply(monkeypatch, None)
+
+        await app._handle_quick_action(self._action(0), 0)
+
+        assert asked == []
+        assert any("Sin respuesta" in m for m in messages)
+
+    async def test_empty_reply_sends_nothing(self, asked, monkeypatch) -> None:
+        self._script_user_reply(monkeypatch, {"output": "   "})
+
+        await app._handle_quick_action(self._action(0), 0)
+
+        assert asked == []
 
 
 class TestSourceFormatting:
