@@ -212,8 +212,9 @@ Copiá `.env.example` a `.env` y completá al menos las obligatorias:
 | `LLM_COST_PER_1M_TOKENS` | No | Costo estimado por 1M tokens; default `0.0`. |
 | `LANGSMITH_API_KEY` | No | Si está seteada, envía trazas a LangSmith. |
 | `LANGSMITH_PROJECT` | No | Nombre del proyecto en LangSmith; default `invertranca-ai`. |
-| `PHOENIX_ENABLED` | No | Collector y UI de Arize Phoenix; default `true`. Ponelo en `false` para no levantarlo y liberar el puerto. |
-| `PHOENIX_PORT` | No | Puerto de la UI de Phoenix; default `6006`. |
+| `PHOENIX_ENABLED` | No | Trazas hacia Arize Phoenix; default `true`. Ponelo en `false` para no instrumentar. |
+| `PHOENIX_HOST` | No | Host del collector; default `localhost`. Docker Compose lo apunta al servicio `phoenix` automáticamente. |
+| `PHOENIX_PORT` | No | Puerto de Phoenix; default `6006`. |
 | `GEMINI_API_KEY` | No* | Para embeddings vía Gemini; si no, usa HuggingFace local. |
 | `HF_TOKEN` | No | Token de HuggingFace (opcional, para modelos restringidos). |
 | `CHROMA_HOST` / `CHROMA_PORT` | No | Host y puerto de ChromaDB; defaults para Docker Compose. |
@@ -243,7 +244,7 @@ Una vez levantado el sistema:
 - **Documentación interactiva de la API**: `http://localhost:8000/docs` (Swagger generado por FastAPI).
 - **Health check**: `GET /health` comprueba que SQLite y ChromaDB estén alcanzables, y reporta si LangSmith y Arize Phoenix están configurados. Si algo falla el estado baja a `"degraded"`, pero la API sigue respondiendo con HTTP 200.
 - **Trazas en LangSmith**: si configurás `LANGSMITH_API_KEY`, cada invocación del grafo genera una traza con `thread_id`, intent, herramientas usadas, tiempo de respuesta, tokens y `run_id`. Sin la key no pasa nada — ni errores ni warnings.
-- **Trazas en Arize Phoenix**: activas por default. El API levanta un collector en proceso, instrumenta LangChain/LangGraph automáticamente y agrega spans propios en los nodos del agente.
+- **Trazas en Arize Phoenix**: activas por default. Phoenix corre como su propio contenedor (`invertranca-phoenix`) y la API le exporta las trazas por OTLP, instrumentando LangChain/LangGraph automáticamente y agregando spans propios en los nodos del agente. La UI queda en `http://localhost:6006`.
 - **Audit log**: cada ejecución escribe una línea JSON en `data/audit/invertranca-ai-{fecha}.jsonl` con los nodos visitados, las herramientas usadas, el resultado de la puerta de evidencia y los errores si los hubo. Rota a diario y borra solo lo que supera los 30 días.
 - **Métricas**: `GET /metrics` expone contadores en JSON:
 

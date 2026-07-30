@@ -20,11 +20,13 @@ services:
     container_name: invertranca-api
     ports:
       - "${API_PORT:-8000}:8000"
-      - "${PHOENIX_PORT:-6006}:6006"
     environment:
       - PYTHONUNBUFFERED=1
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
+      # Phoenix runs as its own service; the API only exports traces to it.
+      - PHOENIX_HOST=phoenix
+      - PHOENIX_PORT=6006
     env_file:
       - .env
     volumes:
@@ -116,5 +118,29 @@ services:
           memory: "256M"
     restart: unless-stopped
 
+  # ── Arize Phoenix — collector y UI de trazas ────────────────────────────
+  # Servicio propio en vez de arrancarlo dentro del proceso de la API:
+  # px.launch_app() descarga un runtime WASM en el primer arranque y supera
+  # su propio timeout, dejando al exportador enviando spans a la nada.
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: invertranca-phoenix
+    ports:
+      - "${PHOENIX_PORT:-6006}:6006"
+    environment:
+      - PHOENIX_WORKING_DIR=/data
+    volumes:
+      - phoenix-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "1G"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    restart: unless-stopped
+
 volumes:
   hf-cache:
+  phoenix-data:

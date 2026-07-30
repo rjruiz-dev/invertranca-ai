@@ -31,7 +31,12 @@ data:
   LANGCHAIN_TRACING_V2: "false"
 
   # ── Arize Phoenix ─────────────────────────────────────────────────────────
+  # Deshabilitado acá porque Phoenix corre como servicio propio (imagen
+  # arizephoenix/phoenix) y estos manifiestos no lo despliegan. Para
+  # habilitarlo: agregá un Deployment + Service de Phoenix, poné
+  # PHOENIX_ENABLED en "true" y apuntá PHOENIX_HOST al nombre del Service.
   PHOENIX_ENABLED: "false"
+  PHOENIX_HOST: "phoenix"
   PHOENIX_PORT: "6006"
 
   # ── Token Control ───────────────────────────────────────────────────────

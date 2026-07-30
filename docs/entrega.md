@@ -74,7 +74,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
 | Punto | Tema | Estado | Evidencia | Observaciones |
 |-------|------|--------|-----------|---------------|
 | 1 | Bug de routing | Completado | `agente/nodes.py` | Se quitó `"diferencia entre"` de las keywords de `educativa` para evitar empate con `comparacion`. 302 tests pasan, 0 fallas. |
-| 2 | Arize | Completado | `observabilidad/arize_config.py`, `api/main.py`, `agente/nodes.py`, `config/settings.py`, `.env.example` | Se integró Arize Phoenix como collector in-process, **activo por default** (`PHOENIX_ENABLED=true`): instrumenta LangChain/LangGraph y agrega spans manuales en los nodos del agente, sin configuración extra. Se puede desactivar con `false`. |
+| 2 | Arize | Completado | `observabilidad/arize_config.py`, `docker-compose.yml`, `config/settings.py`, `.env.example` | Phoenix corre como servicio propio (`arizephoenix/phoenix`) y la API le exporta trazas por OTLP, **activo por default** (`PHOENIX_ENABLED=true`): instrumenta LangChain/LangGraph y agrega spans manuales en los nodos del agente, sin configuración extra. Verificado end-to-end: UI en `localhost:6006` respondiendo y spans del grafo almacenados. |
 | 3 | Métricas extendidas | Completado | `observabilidad/metrics.py`, `agente/nodes.py`, `agente/state.py`, `config/settings.py` | Nuevas métricas de latencia p95, tokens, costo y `hallucination_rate`. El token usage real se propaga desde `_call_llm` hacia `AgentState`, métricas y LangSmith. |
 | 4 | PVCs de Kubernetes | Completado | `despliegue/kubernetes/pvc-data.yaml`, `despliegue/kubernetes/pvc-storage.yaml`, `despliegue/kubernetes/pvc-chroma.yaml`, `despliegue/README.md` | Tres claims creados: `invertranca-data-pvc` (5Gi), `invertranca-storage-pvc` (5Gi), `invertranca-chroma-pvc` (10Gi). |
 | 5 | Serverless | Completado | `despliegue/serverless/cloud-run/` | Se eligió Google Cloud Run sobre AWS Lambda por contenedores FastAPI/Chainlit, timeouts más largos y sin adaptadores. |
@@ -101,7 +101,8 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
   - Se expuso `GET /phoenix` como redirect a la UI y se incluyó el estado de Arize en `GET /health`.
   - Se expuso el puerto `${PHOENIX_PORT:-6006}` en los archivos `docker-compose.yml`.
   - Se documentó en `README.md` y `docs/entrega.md`.
-- **Comportamiento por default:** `PHOENIX_ENABLED=true` en `config/settings.py` y en `.env.example`, de modo que la instrumentación de observabilidad que pide la entrega esté visible sin pasos adicionales: levantar el proyecto alcanza para ver las trazas en `http://localhost:6006`. El costo es el collector en proceso y el puerto ocupado; se desactiva con `PHOENIX_ENABLED=false`.
+- **Comportamiento por default:** `PHOENIX_ENABLED=true` en `config/settings.py` y en `.env.example`, de modo que la instrumentación que pide la entrega esté visible sin pasos adicionales: `docker compose up` alcanza para ver las trazas en `http://localhost:6006`. El costo es un contenedor más y el puerto ocupado; se desactiva con `PHOENIX_ENABLED=false`.
+- **Por qué un servicio y no in-process:** arrancar Phoenix dentro del proceso de la API con `px.launch_app()` falla con *"server took too long to start"* — en el primer arranque descarga un runtime WASM e inicializa un sandbox, y no llega a su propio timeout, que no es configurable. Un contenedor dedicado arranca a su ritmo y es la forma en que Phoenix se usa fuera de un notebook.
 
 #### Punto 3 — Métricas extendidas
 

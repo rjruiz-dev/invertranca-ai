@@ -56,7 +56,17 @@ class Settings(BaseSettings):
 
     # ── Arize Phoenix ───────────────────────────────────────────────────
     PHOENIX_ENABLED: bool = True
+    # Host del collector de Phoenix. Corre como servicio aparte, no dentro
+    # del proceso de la API: arrancarlo in-process excede su propio timeout
+    # de arranque. En Docker Compose es el nombre del servicio ("phoenix");
+    # fuera de contenedores, "localhost".
+    PHOENIX_HOST: str = "localhost"
     PHOENIX_PORT: int = 6006
+
+    @property
+    def PHOENIX_COLLECTOR_ENDPOINT(self) -> str:
+        """URL base del collector al que se exportan las trazas."""
+        return f"http://{self.PHOENIX_HOST}:{self.PHOENIX_PORT}"
 
     # ── ChromaDB ───────────────────────────────────────────────────────
     CHROMA_HOST: str = "localhost"

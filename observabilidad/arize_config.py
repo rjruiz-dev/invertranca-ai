@@ -1,20 +1,31 @@
 """Arize Phoenix tracing configuration for InverTranca AI.
 
-Provides an optional, in-process Arize Phoenix collector that can be started
-from the FastAPI lifespan. When enabled, it:
+Phoenix runs as its OWN service (see the ``phoenix`` container in
+docker-compose); this module only wires the application to it. When enabled
+from the FastAPI lifespan it:
 
-1. Launches the Phoenix UI (default http://localhost:6006).
-2. Auto-instruments LangChain / LangGraph calls via ``LangChainInstrumentor``.
-3. Exposes a manual ``trace_span`` context manager for adding custom spans to
-the agent nodes (router, retrieve, generate, evidence_gate, etc.).
+1. Points the OTLP exporter at ``settings.PHOENIX_COLLECTOR_ENDPOINT``.
+2. Auto-instruments LangChain / LangGraph via ``LangChainInstrumentor``.
+3. Exposes a manual ``trace_span`` context manager for the agent nodes
+   (router, retrieve, generate, evidence_gate, …).
 
-All failures are non-fatal: if the packages are missing or the port is busy,
-Phoenix is silently disabled and the application continues normally.
+Why a separate service, not ``px.launch_app()`` in this process: launching
+Phoenix in-process downloads a WASM runtime and initialises a sandbox on
+first start, which exceeds ``launch_app``'s own non-configurable startup
+timeout — it fails with "server took too long to start" and leaves the
+exporter shipping spans to a port nobody listens on. A dedicated container
+starts on its own schedule and is the way Phoenix is run outside notebooks.
+
+All failures are non-fatal: if the packages are missing or registration
+fails, tracing is disabled and the application continues normally. In that
+case :func:`is_arize_enabled` reports ``False`` — it reflects the outcome,
+never the configuration flag.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import contextmanager
 from typing import Any
 
@@ -22,7 +33,7 @@ from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-_phoenix_session: Any | None = None
+_tracing_enabled: bool = False
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -46,39 +57,41 @@ def setup_arize() -> bool:
         logger.debug("Arize Phoenix disabled — PHOENIX_ENABLED=false")
         return False
 
+    global _tracing_enabled
+
     try:
-        import phoenix as px
+        from openinference.instrumentation.langchain import LangChainInstrumentor
+        from phoenix.otel import register
 
-        # Phoenix 4.x uses phoenix.otel.register() for OTLP setup.
-        # Fall back to the older launch_app() re-export if it is unavailable.
-        try:
-            from openinference.instrumentation.langchain import LangChainInstrumentor
-            from phoenix.otel import register
+        # Point the exporter at the collector service before registering.
+        os.environ["PHOENIX_COLLECTOR_ENDPOINT"] = settings.PHOENIX_COLLECTOR_ENDPOINT
 
-            tracer_provider = register()
-            LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
-            logger.info("Arize Phoenix OTLP tracer registered")
-        except Exception as exc:  # pragma: no cover
-            logger.debug("OTLP registration not available (%s); using launch_app fallback", exc)
-            from phoenix.trace import LangChainInstrumentor
+        tracer_provider = register()
+        LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
-            global _phoenix_session
-            _phoenix_session = px.launch_app(host="0.0.0.0", port=settings.PHOENIX_PORT)
-            LangChainInstrumentor().instrument()
-
+        _tracing_enabled = True
         logger.info(
-            "Arize Phoenix collector started at http://localhost:%d",
-            settings.PHOENIX_PORT,
+            "Arize Phoenix tracing registered — exporting to %s",
+            settings.PHOENIX_COLLECTOR_ENDPOINT,
         )
         return True
     except Exception as exc:
+        _tracing_enabled = False
         logger.warning("Arize Phoenix setup failed (non-fatal): %s", exc)
         return False
 
 
 def is_arize_enabled() -> bool:
-    """Return ``True`` when the Phoenix collector was successfully started."""
-    return bool(_phoenix_session) or settings.PHOENIX_ENABLED
+    """Return ``True`` when instrumentation is registered AND still enabled.
+
+    Both conditions matter, and the original used the wrong operator:
+    ``bool(_phoenix_session) or settings.PHOENIX_ENABLED`` reported Arize as
+    active whenever the flag was on, even when registration had failed — so
+    ``GET /health`` said "configured" in the same run whose logs said tracing
+    was disabled. Reporting only the outcome is wrong too: it would ignore
+    the flag as a kill switch. Require both.
+    """
+    return _tracing_enabled and settings.PHOENIX_ENABLED
 
 
 @contextmanager
