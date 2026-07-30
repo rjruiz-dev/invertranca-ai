@@ -146,6 +146,25 @@ def _rule_router(text: str) -> tuple[str, float]:
     return best, 1.0
 
 
+# Siglas del vocabulario financiero que NUNCA son tickers. Sin esto, el
+# patrón de mayúsculas las confunde con símbolos cotizables: una pregunta
+# sobre la TIR o el dólar MEP arrastra un ticker inexistente hacia las
+# herramientas de cotización. Solo hace falta listar las de 5 letras o
+# menos, que es lo que el patrón captura.
+_NON_TICKER_ACRONYMS: frozenset[str] = frozenset({
+    # rendimiento y tasas
+    "TIR", "TNA", "TEA", "CFT", "ROE", "ROI", "PER",
+    # dólar e inflación
+    "MEP", "CCL", "CER", "UVA", "IPC", "USD", "ARS", "EUR",
+    # instrumentos y vehículos
+    "FCI", "FCIS", "ETF", "ETFS", "ADR", "ADRS", "ON", "ONS", "LECAP",
+    # organismos y mercado
+    "BCRA", "CNV", "BYMA", "ALYC", "AFIP", "PBI", "IVA",
+    # formas societarias y varios
+    "PYME", "SA", "SRL", "SAS", "DDJJ", "MM",
+})
+
+
 def _extract_entities(text: str) -> dict[str, Any]:
     """Extrae ticker, timeframe, condición y otros slots estructurados
     del mensaje del usuario con heurísticas simples de regex.
@@ -155,10 +174,15 @@ def _extract_entities(text: str) -> dict[str, Any]:
     entities: dict[str, Any] = {}
     lower = text.lower()
 
-    # ── ticker: 1-5 letras mayúsculas, opcionalmente con prefijo ─────────
-    ticker_match = re.search(r"\b([A-Z]{1,5})\b", text)
-    if ticker_match:
-        entities["ticker"] = ticker_match.group(1)
+    # ── ticker: 1-5 letras mayúsculas, salteando siglas del dominio ──────
+    # El patrón por sí solo toma cualquier sigla en mayúsculas, así que
+    # "¿Qué es un FCI?" o un título como "TIR Aplicada" quedaban como
+    # ticker=FCI / ticker=TIR y el mensaje terminaba en el camino de
+    # análisis de activos en vez de la búsqueda en el material.
+    for candidate in re.findall(r"\b([A-Z]{1,5})\b", text):
+        if candidate not in _NON_TICKER_ACRONYMS:
+            entities["ticker"] = candidate
+            break
 
     # ── timeframe ───────────────────────────────────────────────────────
     if any(w in lower for w in ("diario", "diaria", "daily", "1d")):

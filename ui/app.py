@@ -241,7 +241,12 @@ async def _handle_topics_command() -> None:
         actions = [
             cl.Action(
                 name="topic_select",
-                payload={"message": f"Contame sobre {topic}"},
+                # "Explicame" y "curso" son keywords de la intención
+                # educativa. Sin ellas el router clasifica por lo que diga
+                # el TÍTULO del documento: uno llamado "Precio del Bono…"
+                # activa la keyword "precio de" y la consulta termina en
+                # análisis de activos en vez de en el material del curso.
+                payload={"message": f"Explicame este tema del curso: {topic}"},
                 label=f"📖 {topic}",
             )
             for topic in topics

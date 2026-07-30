@@ -174,6 +174,25 @@ class TestRuleRouter:
         assert intent == ""
         assert conf == 0.0
 
+    @pytest.mark.parametrize("topic", [
+        "03-06 - Precio del Bono y Medición del Rendimiento_ TIR Aplicada",
+        "05-02 - Análisis técnico: escenarios semanales",
+        "02-04 - Cotización de instrumentos",
+    ])
+    def test_topic_button_phrasing_routes_to_educativa(self, topic):
+        """The /temas buttons must reach retrieval, whatever the PDF is called.
+
+        The button used to send "Contame sobre <title>", which carries no
+        educativa keyword — so the router classified on the title itself. A
+        document named "Precio del Bono…" triggers the activo keyword
+        "precio de" (it matches inside "precio del"), and the question about
+        course material went to asset analysis. The current phrasing carries
+        its own intent so the document name cannot override it.
+        """
+        intent, _ = _rule_router(f"Explicame este tema del curso: {topic}")
+
+        assert intent == "educativa"
+
 
 class TestEntityExtraction:
     """Regex-based entity extraction from user messages."""
@@ -207,6 +226,41 @@ class TestEntityExtraction:
     def test_no_ticker_no_entity(self):
         entities = _extract_entities("hola cómo estás")
         assert "ticker" not in entities
+
+    @pytest.mark.parametrize("text,acronym", [
+        ("Explicame este tema del curso: TIR Aplicada", "TIR"),
+        ("Contame sobre Dolar MEP", "MEP"),
+        ("¿Qué es un FCI?", "FCI"),
+        ("¿Qué es el CER y la UVA?", "CER"),
+        ("¿Cómo funciona una LECAP?", "LECAP"),
+        ("¿Qué es el CCL?", "CCL"),
+        ("¿Qué diferencia hay entre un ETF y un ADR?", "ETF"),
+    ])
+    def test_domain_acronyms_are_not_tickers(self, text, acronym):
+        """Financial acronyms must not be mistaken for tradable symbols.
+
+        The uppercase pattern used to match any acronym, so asking about the
+        TIR or the dólar MEP attached a bogus ticker to the state and pushed
+        the message down the asset-analysis path instead of retrieval.
+        """
+        entities = _extract_entities(text)
+
+        assert entities.get("ticker") != acronym
+
+    @pytest.mark.parametrize("text,expected", [
+        ("Analizá META en diario", "META"),
+        ("¿Cuánto está AAPL?", "AAPL"),
+        ("Comparar GOOGL con MSFT", "GOOGL"),
+    ])
+    def test_real_tickers_still_extracted(self, text, expected):
+        """The acronym filter must not cost us actual symbols."""
+        assert _extract_entities(text).get("ticker") == expected
+
+    def test_acronym_skipped_but_later_ticker_found(self):
+        """A domain acronym must not shadow a real ticker after it."""
+        entities = _extract_entities("Con la TIR en mano, analizá GGAL")
+
+        assert entities.get("ticker") == "GGAL"
 
 
 class TestRouterNode:
