@@ -1,0 +1,27 @@
+# Escalado automático de la interfaz. Ver hpa-api.yaml para las notas
+# sobre metrics-server y por qué solo escalan los componentes sin estado.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: invertranca-ui
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-ui
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: invertranca-ui
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300

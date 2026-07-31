@@ -22,7 +22,7 @@ al componente de InverTranca AI que la implementa.
 | **Escenarios técnicos** | CEDEAR whitelist + escenarios alcista/base/bajista. Es la lógica de dominio que el agente orquesta; la coordinación LLM↔herramientas está en `agente/` — ver "Dónde vive la orquestación" abajo | `orquestacion/scenarios.py`, `orquestacion/cedears.py` | ✅ |
 | **Observabilidad** | LangSmith traces, Arize Phoenix traces, audit log JSON Lines, métricas de latencia/tokens/costo/hallucination rate, health checks | `observabilidad/langsmith_config.py`, `observabilidad/arize_config.py`, `observabilidad/audit.py`, `observabilidad/metrics.py` | ✅ |
 | **UI conversacional** | Chainlit con sidebar, quick actions, streaming | `ui/app.py`, `.chainlit/config.toml` | ✅ |
-| **Deployment** | Docker Compose + Kubernetes manifests + Cloud Run serverless | `despliegue/docker/`, `despliegue/kubernetes/`, `despliegue/serverless/cloud-run/` | ✅ |
+| **Deployment** | Docker Compose + manifiestos de Kubernetes (los 4 componentes) + Cloud Run. Scripts de automatización: `deploy.sh` (despliegue en orden, con espera por dependencia y `--dry-run`) y `scale.sh` (escalado manual). Escalado automático por CPU y memoria en `hpa-api.yaml` / `hpa-ui.yaml` | `despliegue/docker/`, `despliegue/kubernetes/`, `despliegue/serverless/cloud-run/` | ✅ |
 
 ## Verificación funcional
 
@@ -38,7 +38,7 @@ Cada criterio de éxito del proposal:
 
 ## Tests
 
-- **421 tests** en el último checkpoint, todos pasando (1 skipped)
+- **434 tests** en el último checkpoint, todos pasando (1 skipped)
 - Tests adicionales de Phase 8: validación de manifiestos K8s
 - Tests del demo completo: endpoint `/library/topics`, agrupamiento de temas, y las guardas de `scripts/demo.py` (`tests/test_demo_script.py`)
 - Cobertura: unit tests (herramientas, validadores, parser), integration tests (API endpoints, RAG pipeline), E2E (flujos completos del agente)
@@ -97,10 +97,11 @@ herramientas ni su validación.
 1. **yfinance rate limits**: las cotizaciones tienen cache en SQLite con TTL; si yfinance está caído, el sistema usa datos stale
 2. **Sin autenticación multi-usuario**: RBAC demo con `user_id="demo"`; no hay login real
 3. **K8s sin TLS/ingress**: los manifiestos son educativos; en producción necesitarían cert-manager, ingress controller
-4. **Los PDFs del autor no viajan en el repo**: son material pago de un curso de inversiones y están excluidos de git. Para probar sin documentos propios hay fixtures sintéticos y `scripts/demo.py` (ver README, "No tenés documentos cargados: empezá por acá"). Para cargar material propio, `scripts/ingest_pdfs.py`
-5. **Embeddings**: Gemini primero; sin `GEMINI_API_KEY` cae al modelo local de HuggingFace, que **debe ser multilingüe** (`paraphrase-multilingual-MiniLM-L12-v2` por default). Con un modelo solo-inglés sobre un corpus en español la recuperación devuelve fragmentos sin relación, y no da ningún error: la colección queda sellada con el modelo que la indexó y `embedding_model_mismatch()` avisa si se consulta con otro. Cambiar de modelo obliga a re-ingestar con `scripts/ingest_pdfs.py --reset`
-6. **El demo comparte entorno con la app**: `scripts/demo.py` escribe en la misma colección de ChromaDB y la misma base SQLite que usa la app, porque un entorno aislado dejaría los datos del demo invisibles para la API y la UI. Mitigado con guardas explícitas: el script se niega a correr sobre datos existentes, hace backup de la base con `--force`, y revierte la ingestión con `--cleanup`
-7. **Consultas de una sola palabra**: la búsqueda es semántica y un término aislado ("caución") aporta poco contexto, así que a veces no recupera su propio documento; la misma consulta como pregunta ("¿Qué es una caución?") sí lo hace. Los atajos de la interfaz construyen la pregunta automáticamente
+4. **Los manifiestos de Kubernetes no se ejecutaron contra un clúster real**: son válidos como YAML y los cubre `tests/test_deployment.py` (48 tests: esquema, namespace, límites de recursos, sondas), y `deploy.sh --dry-run` los valida contra un clúster cuando hay uno. Pero no hubo entorno Kubernetes disponible para aplicarlos de verdad. Docker Compose sí está verificado end-to-end. El HPA además requiere `metrics-server`, que tampoco se pudo comprobar
+5. **Los PDFs del autor no viajan en el repo**: son material pago de un curso de inversiones y están excluidos de git. Para probar sin documentos propios hay fixtures sintéticos y `scripts/demo.py` (ver README, "No tenés documentos cargados: empezá por acá"). Para cargar material propio, `scripts/ingest_pdfs.py`
+6. **Embeddings**: Gemini primero; sin `GEMINI_API_KEY` cae al modelo local de HuggingFace, que **debe ser multilingüe** (`paraphrase-multilingual-MiniLM-L12-v2` por default). Con un modelo solo-inglés sobre un corpus en español la recuperación devuelve fragmentos sin relación, y no da ningún error: la colección queda sellada con el modelo que la indexó y `embedding_model_mismatch()` avisa si se consulta con otro. Cambiar de modelo obliga a re-ingestar con `scripts/ingest_pdfs.py --reset`
+7. **El demo comparte entorno con la app**: `scripts/demo.py` escribe en la misma colección de ChromaDB y la misma base SQLite que usa la app, porque un entorno aislado dejaría los datos del demo invisibles para la API y la UI. Mitigado con guardas explícitas: el script se niega a correr sobre datos existentes, hace backup de la base con `--force`, y revierte la ingestión con `--cleanup`
+8. **Consultas de una sola palabra**: la búsqueda es semántica y un término aislado ("caución") aporta poco contexto, así que a veces no recupera su propio documento; la misma consulta como pregunta ("¿Qué es una caución?") sí lo hace. Los atajos de la interfaz construyen la pregunta automáticamente
 
 ## Estado general del MVP
 
@@ -195,7 +196,7 @@ Resumen de los cinco puntos revisados para cerrar la entrega del MVP.
 
 El proyecto InverTranca AI cumple con los requisitos de entrega del curso de AI Engineering. La revisión final se completó exitosamente:
 
-- **Tests:** 421 passed, 1 skipped, 1 warning (~35 s; la suite no hace llamadas a servicios externos).
+- **Tests:** 434 passed, 1 skipped, 1 warning (~35 s; la suite no hace llamadas a servicios externos).
 - **Docker Compose:** los 3 servicios (`api`, `ui`, `chromadb`) levantan healthy.
 - **Health check:** SQLite, ChromaDB, LangSmith y Arize reportan estado correcto.
 - **Endpoints validados:** `/health`, `/metrics`, `/chat`, `/portfolio/upload`.

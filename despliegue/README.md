@@ -80,6 +80,46 @@ production-ready — TLS, ingress, and secrets management are out of scope.
 ```bash
 cd despliegue/kubernetes
 
+# Create your secret file first — it is never versioned
+cp secret.example.yaml secret.yaml
+# Edit secret.yaml with your real API keys
+
+# Validate the manifests against the cluster without applying anything
+./deploy.sh --dry-run
+
+# Deploy everything, in order, waiting for each dependency
+./deploy.sh
+```
+
+`deploy.sh` applies the manifests in dependency order and waits for ChromaDB
+to answer before starting the API — out of order, the API crash-loops until
+someone restarts it by hand. It refuses to run if `secret.yaml` is missing,
+which otherwise produces pods that start without credentials and fail in a
+way the logs do not make obvious.
+
+### Scaling
+
+```bash
+./scale.sh --status     # current replicas and HPA state
+./scale.sh api 3        # scale the API to 3 replicas
+./scale.sh --reset      # back to 1 replica each
+```
+
+Only `api` and `ui` scale: they are stateless. ChromaDB and Phoenix each
+write to their own volume, and several replicas over one PVC corrupt the
+data — the script rejects those instead of letting you break them.
+
+`hpa-api.yaml` and `hpa-ui.yaml` add autoscaling on CPU and memory for the
+same two components.
+It needs `metrics-server` in the cluster; without it the HPA sits at
+`<unknown>/70%` and never scales. Check with `kubectl top nodes`.
+
+<details>
+<summary>Manual steps, if you prefer to apply them one by one</summary>
+
+```bash
+cd despliegue/kubernetes
+
 # 1. Create the namespace
 kubectl apply -f namespace.yaml
 
@@ -117,6 +157,11 @@ kubectl apply -f ui-service.yaml
 # 10. Check all pods
 kubectl -n invertranca-ai get pods
 ```
+
+Phoenix is deployed the same way (`phoenix-deployment.yaml`,
+`phoenix-service.yaml`, `pvc-phoenix.yaml`), and `hpa.yaml` last.
+
+</details>
 
 ### Accessing services
 

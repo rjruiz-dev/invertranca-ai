@@ -1,0 +1,72 @@
+# Arize Phoenix — recolector de trazas y UI.
+#
+# Corre como servicio propio, igual que en docker-compose: arrancarlo dentro
+# del proceso de la API supera su propio timeout de inicio (descarga un
+# runtime WASM la primera vez) y deja al exportador enviando spans a un
+# puerto donde no escucha nadie.
+#
+# Una sola réplica a propósito: escribe en su propio volumen y no soporta
+# varias instancias sobre el mismo PVC.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invertranca-phoenix
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-phoenix
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: invertranca-phoenix
+  template:
+    metadata:
+      labels:
+        app: invertranca-phoenix
+    spec:
+      containers:
+        - name: phoenix
+          image: arizephoenix/phoenix:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 6006
+              protocol: TCP
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+          env:
+            - name: PHOENIX_WORKING_DIR
+              value: /data
+          volumeMounts:
+            - name: phoenix-data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 6006
+            # Arranque lento en el primer boot: descarga el runtime WASM.
+            initialDelaySeconds: 40
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 6006
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+      volumes:
+        - name: phoenix-data
+          persistentVolumeClaim:
+            claimName: invertranca-phoenix-pvc

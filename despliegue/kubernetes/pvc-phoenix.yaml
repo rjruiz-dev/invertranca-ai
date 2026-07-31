@@ -1,0 +1,15 @@
+# Almacenamiento de las trazas de Phoenix.
+#
+# Sin esto, cada reinicio del pod borra el historial de trazas — que es
+# justamente la evidencia que la observabilidad debe conservar.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invertranca-phoenix-pvc
+  namespace: invertranca-ai
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi

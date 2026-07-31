@@ -11,6 +11,10 @@ venv/
 
 # ── Environment ──────────────────────────────────────────────────────
 .env
+# El Secret real de Kubernetes: el README y deploy.sh piden crearlo a
+# partir de secret.example.yaml y completarlo con claves verdaderas.
+# Sin esta regla, ese archivo queda listo para commitearse.
+despliegue/kubernetes/secret.yaml
 
 # ── Data / Runtime ──────────────────────────────────────────────────
 data/invertranca.db

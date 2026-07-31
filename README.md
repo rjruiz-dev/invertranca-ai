@@ -1,7 +1,7 @@
 # InverTranca AI
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
-![Tests](https://img.shields.io/badge/tests-421%20passing-green)
+![Tests](https://img.shields.io/badge/tests-434%20passing-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Un asistente de IA para inversores argentinos que no ejecuta órdenes ni promete rendimientos, pero sí ayuda a entender, analizar y pensar mejor las decisiones de inversión.
@@ -27,7 +27,7 @@ Y que siempre sepas de dónde sacó la respuesta.
 - **Conversa por una interfaz web o por API**, manteniendo el hilo entre mensajes.
 - **Registra todo lo que hace**: trazas en LangSmith y Arize Phoenix, un audit log local en JSON Lines y métricas de latencia, tokens, costo y tasa de alucinaciones.
 
-Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 11 herramientas MCP propias y Chainlit para la interfaz. **421 tests** cubren todo eso.
+Por debajo: FastAPI, un agente cíclico en LangGraph de 7 nodos, ChromaDB para el RAG, SQLite para cartera y estado, 11 herramientas MCP propias y Chainlit para la interfaz. **434 tests** cubren todo eso.
 
 El detalle de cómo está construido está en [`docs/arquitectura.md`](docs/arquitectura.md), y el mapeo contra los requisitos del curso en [`docs/entrega.md`](docs/entrega.md).
 
@@ -284,7 +284,7 @@ Los comandos de abajo asumen el stack levantado. Antepuestos con `docker exec in
 
 El resto son soporte: `config/` (configuración y logging), `data/` (SQLite y ChromaDB, excluido de git), `scripts/` (ingesta y bootstrap del demo) y `tests/` (suite + fixtures sintéticos).
 
-Para correr todo junto: `pytest` (421 tests, ~35 s, sin llamadas a servicios externos).
+Para correr todo junto: `pytest` (434 tests, ~35 s, sin llamadas a servicios externos).
 
 ### Dos precisiones sobre la arquitectura
 

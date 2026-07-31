@@ -1,0 +1,25 @@
+# Expone Phoenix a la API (OTLP en 4317) y a quien mire trazas (UI en 6006).
+#
+# ClusterIP: la UI de trazas no se publica al exterior. Para verla:
+#   kubectl -n invertranca-ai port-forward svc/invertranca-phoenix 6006:6006
+apiVersion: v1
+kind: Service
+metadata:
+  name: invertranca-phoenix
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-phoenix
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  type: ClusterIP
+  selector:
+    app: invertranca-phoenix
+  ports:
+    - name: http
+      port: 6006
+      targetPort: 6006
+      protocol: TCP
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP

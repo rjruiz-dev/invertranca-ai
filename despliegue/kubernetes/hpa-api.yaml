@@ -1,0 +1,49 @@
+# Escalado automático de los componentes sin estado.
+#
+# Solo la API y la interfaz: ChromaDB y Phoenix escriben en un volumen
+# propio y varias réplicas sobre el mismo PVC corromperían los datos.
+#
+# Requiere metrics-server en el clúster. Sin él, el HPA queda en
+# <unknown>/70% y no escala:
+#   kubectl top nodes    # si falla, falta metrics-server
+#
+# En Docker Desktop / Minikube se instala con:
+#   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: invertranca-api
+  namespace: invertranca-ai
+  labels:
+    app.kubernetes.io/name: invertranca-api
+    app.kubernetes.io/part-of: invertranca-ai
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: invertranca-api
+  minReplicas: 1
+  # Tope bajo a propósito: cada réplica carga su propio modelo de embeddings
+  # y de re-ranking en memoria (~1 GB entre ambos).
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    scaleUp:
+      # Las consultas al agente duran decenas de segundos: reaccionar rápido
+      # a un pico corto agrega réplicas que arrancan cuando ya pasó.
+      stabilizationWindowSeconds: 60
+    scaleDown:
+      # Bajar despacio evita cortar consultas largas en curso.
+      stabilizationWindowSeconds: 300
